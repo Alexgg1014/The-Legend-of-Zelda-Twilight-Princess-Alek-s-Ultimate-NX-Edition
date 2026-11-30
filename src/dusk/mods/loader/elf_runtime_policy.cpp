@@ -11,6 +11,7 @@
 #include <pthread.h>
 
 #include <cerrno>
+#include <math.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -78,6 +79,17 @@ int aleks2_shim_posix_memalign(void** out, size_t alignment, size_t size) {
     }
     *out = p;
     return 0;
+}
+
+// 1.1.5: cbrt and cbrtf. Rust's compiler_builtins inside Mesa's libvulkan.a (naga) defines both as weak
+// hidden, the linker settles the image's references on those, and so newlib's libm copies are never pulled
+// in and neither name reaches .dynsym (mod_abi_libm.txt lists them to no effect). These wrappers call
+// whichever copy the image has: both are the C function (Twilit Essentials 3.1.5 imports cbrtf).
+double aleks2_shim_cbrt(double x) {
+    return cbrt(x);
+}
+float aleks2_shim_cbrtf(float x) {
+    return cbrtf(x);
 }
 
 // V1-rc5: a mod that ends the program (abort, exit, a failed stack canary or fortify check, an assert) used to
@@ -326,6 +338,8 @@ std::vector<Shim> shims() {
         {"environ", addr(&environ), "the C library's environment (newlib's environ)"},
         {"__environ", addr(&environ), "glibc's other name for environ (newlib's environ)"},
         {"posix_memalign", addr(&aleks2_shim_posix_memalign), "posix_memalign over newlib's memalign"},
+        {"cbrt", addr(&aleks2_shim_cbrt), "cbrt (the image's copy is hidden)"},
+        {"cbrtf", addr(&aleks2_shim_cbrtf), "cbrtf (the image's copy is hidden)"},
         // V1-rc5: logged with the caller, then a panic (a crash report) instead of a clean exit.
         {"pthread_create", addr(&aleks2_shim_pthread_create), "pthread_create, the thread counted while it runs"},
         {"abort", addr(&aleks2_shim_abort), "abort: logged, then a crash report"},

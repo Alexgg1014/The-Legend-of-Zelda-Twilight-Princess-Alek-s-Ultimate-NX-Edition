@@ -1,5 +1,6 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "ImGuiConsole.hpp"
+#include "global.h"
 
 #include "ImGuiEngine.hpp"
 
@@ -237,7 +238,8 @@ namespace dusk {
         (void)event;
     }
 
-    void ImGuiConsole::UpdateSettings() {
+    // 1.1.5: Twilit Essentials 3.1.5 hooks it by name; PGO had folded it into PreDraw.
+    DUSK_NOINLINE void ImGuiConsole::UpdateSettings() {
         static bool previousTurboActive = false;
         static bool previousSlowActive = false;
         static float previousTimeScale = 1.0f;

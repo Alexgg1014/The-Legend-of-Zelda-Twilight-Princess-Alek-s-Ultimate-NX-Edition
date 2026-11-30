@@ -93,3 +93,27 @@ _ZdaPvRKSt9nothrow_t
 # class deriving from istream calls); the complete-object one, _ZNSiC1Ev, is its pair.
 _ZNSiC2Ev
 _ZNSiC1Ev
+# 1.1.5: Twilit Essentials 3.1.5 (catalog 2026-11-29) reads and writes long long through iostream; the whole
+# char istream/ostream arithmetic family from libstdc++.a, so the next type a mod streams is already there.
+_ZNSi10_M_extractIPvEERSiRT_
+_ZNSi10_M_extractIbEERSiRT_
+_ZNSi10_M_extractIdEERSiRT_
+_ZNSi10_M_extractIeEERSiRT_
+_ZNSi10_M_extractIfEERSiRT_
+_ZNSi10_M_extractIjEERSiRT_
+_ZNSi10_M_extractIlEERSiRT_
+_ZNSi10_M_extractImEERSiRT_
+_ZNSi10_M_extractItEERSiRT_
+_ZNSi10_M_extractIxEERSiRT_
+_ZNSi10_M_extractIyEERSiRT_
+_ZNSo9_M_insertIPKvEERSoT_
+_ZNSo9_M_insertIbEERSoT_
+_ZNSo9_M_insertIdEERSoT_
+_ZNSo9_M_insertIeEERSoT_
+_ZNSo9_M_insertIlEERSoT_
+_ZNSo9_M_insertImEERSoT_
+_ZNSo9_M_insertIxEERSoT_
+_ZNSo9_M_insertIyEERSoT_
+# 1.1.5: Twili Mirror Shield and Great Fairy Sword 1.0.2. The game already defines it (libnx pthread); the rest of
+# the mutex family was exported, trylock was not. Same pthread_mutex_t as lock/unlock.
+pthread_mutex_trylock
