@@ -373,7 +373,7 @@ s16 dMeterMap_c::getDispPosOutSide_OffsetX() {
     return dvar3 - getMapDispEdgeLeftX_Layout();
 }
 
-void dMeterMap_c::setDispPosInsideFlg_SE_On() {
+DUSK_NOINLINE void dMeterMap_c::setDispPosInsideFlg_SE_On() {
     if (isEnableDispMapAndMapDispSizeTypeNo()) {
         dComIfGp_mapShow();
         mMapIsInside = 1;
@@ -381,7 +381,7 @@ void dMeterMap_c::setDispPosInsideFlg_SE_On() {
     }
 }
 
-void dMeterMap_c::setDispPosOutsideFlg_SE_On() {
+DUSK_NOINLINE void dMeterMap_c::setDispPosOutsideFlg_SE_On() {
     dComIfGp_mapHide();
     mMapIsInside = 0;
     field_0x2e = 7;

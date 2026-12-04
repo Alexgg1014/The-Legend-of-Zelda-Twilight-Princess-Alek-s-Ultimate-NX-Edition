@@ -1288,7 +1288,8 @@ static DUSK_NOINLINE void drawDepth2(view_class* param_0, view_port_class* param
     }
 }
 
-static void trimming(view_class* param_0, view_port_class* param_1) {
+// aleks2 (1.1.6): a catalog hook target (Twilit Essentials 3.2.1 hooks m_Do_graphic.cpp#trimming), inlined by the PGO build.
+static DUSK_NOINLINE void trimming(view_class* param_0, view_port_class* param_1) {
 #if TARGET_PC
     if (dusk::getSettings().game.recordingMode) {
         return;

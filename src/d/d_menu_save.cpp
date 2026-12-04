@@ -1429,7 +1429,7 @@ void dMenu_save_c::memCardDataLoadWait() {
     }
 }
 
-void dMenu_save_c::dataWrite() {
+DUSK_NOINLINE void dMenu_save_c::dataWrite() {
     int stageNo = dStage_stagInfo_GetSaveTbl(dComIfGp_getStageStagInfo());
 
     dComIfGs_putSave(stageNo);
@@ -3005,7 +3005,7 @@ bool dMenu_save_c::yesnoWakuAlpahAnm(u8 yesnoIdx) {
     return anmComplete;
 }
 
-void dMenu_save_c::dataSave() {
+DUSK_NOINLINE void dMenu_save_c::dataSave() {
     g_mDoMemCd_control.save(mSaveBuffer, sizeof(mSaveBuffer), 0);
 }
 

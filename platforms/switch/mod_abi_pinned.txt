@@ -117,3 +117,7 @@ _ZNSo9_M_insertIyEERSoT_
 # 1.1.5: Twili Mirror Shield and Great Fairy Sword 1.0.2. The game already defines it (libnx pthread); the rest of
 # the mutex family was exported, trylock was not. Same pthread_mutex_t as lock/unlock.
 pthread_mutex_trylock
+# 1.1.6: Twilit Essentials 3.2.1 (catalog 2026-12-03). newlib's getpid/kill: on the Switch both reach libnx's
+# _getpid_r/_kill_r, which set ENOSYS and return -1, so a mod's kill(getpid(), sig) is a harmless failed call.
+getpid
+kill
