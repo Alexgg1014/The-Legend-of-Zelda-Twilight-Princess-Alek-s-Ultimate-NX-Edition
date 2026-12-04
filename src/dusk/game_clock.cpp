@@ -52,6 +52,47 @@ constexpr float kPredictMargin = 0.85f;
 float s_avgFrameSeconds = 0.f;
 bool s_skipFrameTimeSample = false;
 
+// aleks2 (1.2.0-beta.1): interp_predict = p90 (perf-lab.ini; the beta's default). The EMA above
+// mixes every frame, and the frames that run a tick cost more than the interpolated ones it is
+// asked about, so it overestimates them and throws away interpolated frames that would have fitted
+// (33/50 ms instead of 16.7). p90 predicts with what interpolated-only frames really cost: the 90th
+// percentile of the last 32, after at least 8 (the EMA until then), without the 0.85 margin, since
+// the percentile is the margin. interp_predict = ema keeps 1.1.x.
+constexpr int kInterpCostRing = 32;
+constexpr int kInterpCostMinSamples = 8;
+float s_interpCost[kInterpCostRing] = {};
+int s_interpCostCount = 0;
+int s_interpCostNext = 0;
+bool s_lastFrameInterpOnly = false;
+
+void note_interp_cost(float seconds) {
+    s_interpCost[s_interpCostNext] = seconds;
+    s_interpCostNext = (s_interpCostNext + 1) % kInterpCostRing;
+    s_interpCostCount = std::min(s_interpCostCount + 1, kInterpCostRing);
+}
+
+bool predict_with_p90() {
+#ifdef __SWITCH__
+    return dusk::frame_telemetry::lab().interpPredictP90;
+#else
+    return false;
+#endif
+}
+
+// The cost an interpolated frame is predicted to take, and the share of it that must fit.
+float predicted_interp_seconds(float& margin) {
+    if (predict_with_p90() && s_interpCostCount >= kInterpCostMinSamples) {
+        float sorted[kInterpCostRing];
+        std::copy(s_interpCost, s_interpCost + s_interpCostCount, sorted);
+        const int at = (s_interpCostCount * 9) / 10;
+        std::nth_element(sorted, sorted + at, sorted + s_interpCostCount);
+        margin = 1.0f;
+        return sorted[at];
+    }
+    margin = kPredictMargin;
+    return s_avgFrameSeconds;
+}
+
 // aleks2 (performance): and the case the prediction above cannot reach.
 //
 // The simulation runs at 30 Hz and interpolation fills the gaps between ticks.
@@ -112,6 +153,8 @@ void reset() {
     ++s_presentationEpoch;
     s_discardNextSample = true;
     s_pendingWaitNs.store(0, std::memory_order_relaxed);
+    s_interpCostCount = 0;  // 1.2.0-beta.1: costs from before the break describe another scene
+    s_lastFrameInterpOnly = false;
     // H36: an unpause or a rate change is a break in the loop, not just stale estimates.
     s_governor.discontinuity(std::chrono::duration<double>(nativeNow.time_since_epoch()).count());
 }
@@ -132,6 +175,7 @@ const FrameTiming& advance_impl();
 
 const FrameTiming& advance() {
     const FrameTiming& out = advance_impl();
+    s_lastFrameInterpOnly = out.interpolating && out.numSimTicks == 0;  // 1.2.0-beta.1, interp_predict
     s_frameCounters.count_frame(getSettings().game.enableFrameInterpolation.getValue() != FrameInterpMode::Off,
         out.interpolating, s_governor.stalled(), out.numSimTicks);
     return out;
@@ -162,6 +206,9 @@ const FrameTiming& advance_impl() {
             s_avgFrameSeconds = s_avgFrameSeconds <= 0.f ?
                                     gapSeconds :
                                     s_avgFrameSeconds + (gapSeconds - s_avgFrameSeconds) * kFrameTimeEmaWeight;
+            if (s_lastFrameInterpOnly) {
+                note_interp_cost(gapSeconds);  // 1.2.0-beta.1: the interval of an interpolated-only frame
+            }
             governorSample = !s_discardNextSample;
         } else if (gapSeconds >= dusk::governor::kMaxSampleSeconds) {
             // H36: a load or pause long enough to stop the loop. The scene after it starts
@@ -181,6 +228,7 @@ const FrameTiming& advance_impl() {
         // A rate change makes the previous estimates describe another loop.
         s_lastTimeScale = timeScale;
         s_governor.flush_estimates();
+        s_interpCostCount = 0;  // 1.2.0-beta.1
         governorSample = false;
     }
     const bool interpolationWanted =
@@ -292,7 +340,9 @@ const FrameTiming& advance_impl() {
         // Game time until the next tick is due, in native seconds.
         const auto dueIn = (s_currentSnapshotTime + kSimPeriodDuration) - simulationTarget;
         const float dueSeconds = std::chrono::duration<float>(dueIn).count() / timeScale;
-        if (dueSeconds > 0.f && dueSeconds < s_avgFrameSeconds * kPredictMargin) {
+        float margin = kPredictMargin;
+        const float predicted = predicted_interp_seconds(margin);
+        if (dueSeconds > 0.f && dueSeconds < predicted * margin) {
             std::this_thread::sleep_for(std::chrono::duration<float>(dueSeconds));
             // Re-sample with the tick now due. The sleep is not a frame, so
             // the next gap sample is discarded; the sim frame after it is

@@ -44,6 +44,7 @@ extern u32 g_duskAudioCoreMask;   // audio/DuskAudioSystem.cpp (v1.1-perf-lab)
 #include <atomic>
 extern "C" std::atomic<bool> g_aleks2MallocDirect;  // platforms/switch/source/switch_libc_fast.cpp (v1.1-perf-lab-3)
 extern "C" std::atomic<bool> g_aleks2RwlockQuiet;
+extern "C" int aleks2_sdl_audio_play_wait;  // SDL's Switch audio driver (cmake/SwitchSdlOverlay.cmake, 1.2.0-beta.1)
 #endif
 
 namespace dusk::frame_telemetry {
@@ -101,6 +102,7 @@ void apply_fast_paths() {
 #ifdef __SWITCH__
     g_aleks2MallocDirect.store(g_lab.mallocDirect, std::memory_order_relaxed);
     g_aleks2RwlockQuiet.store(g_lab.rwlockQuiet, std::memory_order_relaxed);
+    __atomic_store_n(&aleks2_sdl_audio_play_wait, g_lab.audioPlayWait ? 1 : 0, __ATOMIC_RELAXED);
 #endif
     aurora_gx_set_fifo_quiet(g_lab.fifoQuiet);
 }
@@ -173,7 +175,7 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
     static constexpr std::string_view kRuntime[] = {
         "hud_fast", "minimap_pan", "swap_interval", "fifo_fast", "warmup_fade_boost", "arg_shield",
         "hud_cull_alpha0", "hook_fast", "vsync_relaxed", "mallinfo_guard", "audio_core", "gpu_level",
-        "malloc_direct", "rwlock_quiet", "fifo_quiet"};
+        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict"};
     bool runtime = false;
     for (const auto k : kRuntime) {
         runtime = runtime || k == key;
@@ -213,6 +215,11 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
     } else if (key == "mallinfo_guard") {
         g_lab.mallinfoGuardWarmupOnly = parsed.mallinfoGuardWarmupOnly;  // v1.1-perf-lab: session_log's next check
         g_duskMallinfoGuardWarmupOnly = g_lab.mallinfoGuardWarmupOnly;
+    } else if (key == "audio_play_wait") {
+        g_lab.audioPlayWait = parsed.audioPlayWait;  // 1.2.0-beta.1
+        apply_fast_paths();
+    } else if (key == "interp_predict") {
+        g_lab.interpPredictP90 = parsed.interpPredictP90;  // 1.2.0-beta.1: game_clock.cpp reads it every frame
     } else if (key == "malloc_direct") {
         g_lab.mallocDirect = parsed.mallocDirect;  // v1.1-perf-lab-3
         apply_fast_paths();

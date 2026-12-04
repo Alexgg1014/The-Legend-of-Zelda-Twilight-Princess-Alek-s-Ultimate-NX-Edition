@@ -135,6 +135,12 @@ struct LabOptions {
     // governor has stalled -- rc11), 1, 2, or 3 = adaptive (rc10's SwapGovernor, for measuring only)
     // (1 while the frame's work fits 60, 2 when it does not: frame_telemetry.cpp, swap_adaptive).
     unsigned swapInterval = 0;
+    // 1.2.0-beta.1: audio_play_wait = 1 -- SDL's audio thread waits, holding the device lock, until the buffer it just
+    // queued plays (1.1.x); 0 (the beta's default) returns at once and leaves the wait to WaitDevice, outside the lock
+    // (cmake/SwitchSdlOverlay.cmake). interp_predict = ema | p90 (the beta's default): game_clock.cpp. Both can change
+    // while the game runs.
+    bool audioPlayWait = false;
+    bool interpPredictP90 = true;
     std::string unknown;        // keys or values not understood, for the log
 };
 
