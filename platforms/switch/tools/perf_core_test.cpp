@@ -156,6 +156,9 @@ static void test_options() {
     CHECK(describe(parse_lab_options("minimap_pan=on\n")).find("minimap_pan=1") != std::string::npos);
     CHECK(parse_lab_options("hud_fast=1\n").hudFast);
     CHECK(describe(parse_lab_options("hud_fast=on\n")).find("hud_fast=1") != std::string::npos);
+    // 720p60 step 7: gpu_groups, off by default
+    CHECK(!parse_lab_options("").gpuGroups && parse_lab_options("gpu_groups = 1\n").gpuGroups);
+    CHECK(describe(parse_lab_options("gpu_groups=on\n")).find("gpu_groups=1") != std::string::npos);
     // FIFO-opt fast paths
     CHECK(parse_lab_options("").fifoFast == 31);  // 720p60 step 5: all by default
     CHECK(parse_lab_options("fifo_fast=all\n").fifoFast == 31);

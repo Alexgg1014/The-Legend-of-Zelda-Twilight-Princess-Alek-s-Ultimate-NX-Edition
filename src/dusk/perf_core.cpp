@@ -204,6 +204,8 @@ LabOptions parse_lab_options(std::string_view text) {
             o.rwlockQuiet = b;
         } else if (key == "fifo_quiet" && parse_bool(v, b)) {
             o.fifoQuiet = b;
+        } else if (key == "gpu_groups" && parse_bool(v, b)) {
+            o.gpuGroups = b;  // 720p60 step 7
         } else if (key == "audio_play_wait" && parse_bool(v, b)) {
             o.audioPlayWait = b;  // 1.2.0-beta.1
         } else if (key == "end_frame_mode" && (v == "sync" || v == "double" || v == "async")) {
@@ -326,7 +328,7 @@ std::string describe(const LabOptions& o) {
     char buf[2048];
     std::snprintf(buf, sizeof buf,
         "gpu_timing=%s rt_pool=%u drs_steps=%s drs_target_fps=%d drs_log=%d drs_stress_transitions=%u "
-        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s",
+        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s gpu_groups=%d",
         o.gpuTiming == GpuTiming::Always ? "always" : o.gpuTiming == GpuTiming::Off ? "off" : "auto", o.rtPool,
         steps.c_str(), o.drsTargetFps, o.drsVerbose ? 1 : 0, o.stressTransitions, o.stressIntervalMs,
         o.stressLadder ? "ladder" : "steps", fifo_fast_name(o.fifoFast).c_str(), o.logicCoreMask, o.swapInterval, o.hudFast ? 1 : 0, o.minimapPan ? 1 : 0, o.texrepBudgetMb,
@@ -334,7 +336,8 @@ std::string describe(const LabOptions& o) {
         o.exitMode == 1 ? "loader" : o.exitMode == 2 ? "process" : "auto", o.interpFloorFps, o.debugFlags,
         o.dbgNoRealShadow ? 1 : 0, o.modLibCache ? 1 : 0, o.tourExtended ? "extended" : "standard",
         o.mallinfoGuardWarmupOnly ? "warmup" : "always", o.audioCore, o.gpuLevel, o.profileFifo ? 1 : 0, o.mallocDirect ? 1 : 0,
-        o.rwlockQuiet ? 1 : 0, o.fifoQuiet ? 1 : 0, o.audioPlayWait ? 1 : 0, o.interpPredictP90 ? "p90" : "ema", o.endFrameMode == 2 ? "async" : o.endFrameMode == 1 ? "double" : "sync");
+        o.rwlockQuiet ? 1 : 0, o.fifoQuiet ? 1 : 0, o.audioPlayWait ? 1 : 0, o.interpPredictP90 ? "p90" : "ema", o.endFrameMode == 2 ? "async" : o.endFrameMode == 1 ? "double" : "sync",
+        o.gpuGroups ? 1 : 0);
     return buf;
 }
 

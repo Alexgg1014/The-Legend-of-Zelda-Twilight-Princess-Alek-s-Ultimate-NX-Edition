@@ -3,6 +3,7 @@
 //   platforms/switch/tools/test-benchmark-report.sh
 #include "dusk/benchmark_report.hpp"
 #include "dusk/fifo_report.hpp"
+#include "dusk/gpu_groups_report.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -442,6 +443,52 @@ static void test_frame_kind_waits() {
     std::ofstream("benchmark_report_test.frame_kinds.json", std::ios::binary) << s;
 }
 
+// 720p60 step 7: GPU groups -- end minus start by id, new groups from zero, sorted, the tail folded.
+static AuroraGpuGroup gpu_group(const char* name, std::uint64_t ns, std::uint64_t segments, std::uint64_t draws) {
+    AuroraGpuGroup g{};
+    std::snprintf(g.name, sizeof g.name, "%s", name);
+    g.ns = ns;
+    g.segments = segments;
+    g.draws = draws;
+    return g;
+}
+
+static void test_gpu_groups() {
+    namespace gg = dusk::gpu_groups_report;
+    gg::Snapshot a;
+    a.frames = 100;
+    a.groups = {gpu_group("(none)", 0, 0, 0), gpu_group("dComIfGd_drawOpaList", 500'000'000, 100, 9000),
+                gpu_group("copies", 10'000'000, 300, 0)};
+    gg::Snapshot b = a;
+    b.frames = 200;
+    b.groups[1].ns += 600'000'000;  // 6 ms a frame over 100 frames
+    b.groups[1].segments += 100;
+    b.groups[1].draws += 10000;
+    b.groups.push_back(gpu_group("dComIfGd_imageDrawShadow", 300'000'000, 200, 4000));  // new: from zero
+    const gg::Window w = gg::window(a, b);
+    CHECK(w.frames == 100);
+    CHECK(w.rows.size() == 2);  // copies and (none) had no time in the window
+    CHECK(w.rows[0].name == "dComIfGd_drawOpaList" && near(w.rows[0].ms, 600.0));
+    CHECK(w.rows[0].draws == 10000 && w.rows[0].segments == 100);
+    CHECK(w.rows[1].name == "dComIfGd_imageDrawShadow" && near(w.rows[1].ms, 300.0));
+    CHECK(near(w.totalMs, 900.0));
+
+    dusk::benchmark::JsonWriter j;
+    j.begin_object();
+    gg::write_gpu_groups(j, w, 1);
+    j.end_object();
+    CHECK(j.balanced());
+    const std::string json = j.take();
+    CHECK(json.find("\"total_ms_per_frame\": 9.000") != std::string::npos);
+    CHECK(json.find("\"ms_per_frame\": 6.000") != std::string::npos);
+    CHECK(json.find("\"(other groups)\"") != std::string::npos);  // the second row folded with top = 1
+    CHECK(json.find("\"draws_per_frame\": 100.0") != std::string::npos);
+
+    // nothing measured: no division by zero, no rows
+    const gg::Window empty = gg::window(gg::Snapshot{}, gg::Snapshot{});
+    CHECK(empty.frames == 0 && empty.rows.empty() && empty.totalMs == 0.0);
+}
+
 int main() {
     test_frame_kind_waits();
     test_percentile();
@@ -461,6 +508,7 @@ int main() {
     test_write_ok_and_replace();
     test_write_errors();
     test_names_and_stamps();
+    test_gpu_groups();
     if (failures == 0) {
         std::cout << "benchmark_report: all checks passed\n";
         return 0;

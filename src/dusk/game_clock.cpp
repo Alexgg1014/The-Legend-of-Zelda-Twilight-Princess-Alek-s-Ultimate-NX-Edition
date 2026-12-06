@@ -4,6 +4,7 @@
 
 #include "dusk/interp_governor.hpp"
 #include "dusk/interp_frames.hpp"
+#include "dusk/interp_probe.hpp"
 #include "dusk/logging.h"
 #include "dusk/settings.h"
 #ifdef __SWITCH__
@@ -64,6 +65,8 @@ float s_interpCost[kInterpCostRing] = {};
 int s_interpCostCount = 0;
 int s_interpCostNext = 0;
 bool s_lastFrameInterpOnly = false;
+// 720p60 step 7b: the way out of a prediction that rejects every frame (interp_probe.hpp).
+dusk::interp_probe::Probe s_probe;
 
 void note_interp_cost(float seconds) {
     s_interpCost[s_interpCostNext] = seconds;
@@ -155,6 +158,7 @@ void reset() {
     s_pendingWaitNs.store(0, std::memory_order_relaxed);
     s_interpCostCount = 0;  // 1.2.0-beta.1: costs from before the break describe another scene
     s_lastFrameInterpOnly = false;
+    s_probe.reset();  // 720p60 step 7b
     // H36: an unpause or a rate change is a break in the loop, not just stale estimates.
     s_governor.discontinuity(std::chrono::duration<double>(nativeNow.time_since_epoch()).count());
 }
@@ -176,6 +180,9 @@ const FrameTiming& advance_impl();
 const FrameTiming& advance() {
     const FrameTiming& out = advance_impl();
     s_lastFrameInterpOnly = out.interpolating && out.numSimTicks == 0;  // 1.2.0-beta.1, interp_predict
+    if (s_lastFrameInterpOnly) {
+        s_probe.on_interp_only_frame();  // 720p60 step 7b
+    }
     s_frameCounters.count_frame(getSettings().game.enableFrameInterpolation.getValue() != FrameInterpMode::Off,
         out.interpolating, s_governor.stalled(), out.numSimTicks);
     return out;
@@ -335,7 +342,7 @@ const FrameTiming& advance_impl() {
     out.numSimTicks = numSimTicks;
 
     if (interpolating && numSimTicks == 0 && timeScale > 0.f && s_avgFrameSeconds > 0.f &&
-        getSettings().game.predictiveInterpolation.getValue())
+        getSettings().game.predictiveInterpolation.getValue() && s_probe.may_reject())
     {
         // Game time until the next tick is due, in native seconds.
         const auto dueIn = (s_currentSnapshotTime + kSimPeriodDuration) - simulationTarget;
@@ -349,6 +356,16 @@ const FrameTiming& advance_impl() {
             // what the prediction should learn from.
             s_skipFrameTimeSample = true;
             s_frameCounters.count_predictive_reject();
+            // 720p60 step 7b: a long run of rejects starts a probe; its frames refill the p90 ring.
+            if (s_probe.on_reject()) {
+                s_interpCostCount = 0;
+                const unsigned long long n = s_probe.probes;
+                if (n <= 3 || (n & (n - 1)) == 0)  // the first few, then at powers of two
+                    DuskLog.info("interp: {} predictive rejects in a row (prediction {:.1f} ms); drawing {} interpolated "
+                             "frames to measure them again (probe {})",
+                    dusk::interp_probe::kRejectRunToProbe, predicted * 1000.f, dusk::interp_probe::kProbeFrames,
+                    s_probe.probes);
+            }
             return advance_impl();
         }
     }

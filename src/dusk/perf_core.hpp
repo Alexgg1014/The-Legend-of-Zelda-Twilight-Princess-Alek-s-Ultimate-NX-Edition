@@ -149,6 +149,11 @@ struct LabOptions {
     // (tour_matrix = end_frame_mode:sync,async). 720p60 step 6: async by default, as in Aurora (normal users never
     // read perf-lab.ini); a refused value keeps it.
     unsigned endFrameMode = 2;
+    // 720p60 step 7: gpu_groups -- the painter's draw phases (GX_DEBUG_GROUP, m_Do_graphic.cpp) insert a GX debug
+    // marker before and after each, so that deko3d's GPU timestamps split the frame's GPU time by phase; the tour
+    // reports it per zone (gpu_groups). Off by default (a few dozen marker commands a frame). Read at start-up and
+    // after a tour (restore_lab).
+    bool gpuGroups = false;
     std::string unknown;        // keys or values not understood, for the log
 };
 

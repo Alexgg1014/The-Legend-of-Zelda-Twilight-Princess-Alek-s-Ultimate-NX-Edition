@@ -15,7 +15,7 @@ if [ ! -f "$aurora_inc/aurora/tuning.h" ]; then
   echo "extern/aurora is not checked out (git submodule update --init extern/aurora)" >&2
   exit 1
 fi
-srcs=("$root/src/dusk/perf_tour.cpp" "$root/src/dusk/fifo_report.cpp" "$root/src/dusk/frame_kind_waits.cpp" "$root/src/dusk/shader_prep.cpp"
+srcs=("$root/src/dusk/perf_tour.cpp" "$root/src/dusk/fifo_report.cpp" "$root/src/dusk/frame_kind_waits.cpp" "$root/src/dusk/gpu_groups_report.cpp" "$root/src/dusk/shader_prep.cpp"
       "$root/src/dusk/perf_core.cpp" "$root/src/dusk/perf_report.cpp"
       "$root/src/dusk/benchmark_report.cpp" "$here/perf_tour_test.cpp")
 flags=(-std=c++20 -Wall -Wextra -Wno-missing-field-initializers -O1 -I"$root/src" -I"$aurora_inc")

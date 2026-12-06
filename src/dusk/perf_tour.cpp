@@ -195,6 +195,7 @@ void write_zone(benchmark::JsonWriter& j, std::size_t index, const Zone& zone, c
     fifo_report::write_uniforms(j, z.fifo, z.uniformMismatchSection.c_str());
     fifo_report::write_frame_waits(j, z.fifo);
     fifo_report::write_frame_kinds(j, z.frameKinds);  // 720p60 step 0
+    if (z.gpuGroups.frames > 0) gpu_groups_report::write_gpu_groups(j, z.gpuGroups);  // 720p60 step 7
     write_interpolation(j, z.interp);
     write_loading(j, z.loading);
     write_environment(j, "environment", z.env);

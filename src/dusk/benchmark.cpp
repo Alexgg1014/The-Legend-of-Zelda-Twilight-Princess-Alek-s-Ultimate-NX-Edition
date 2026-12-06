@@ -11,6 +11,7 @@
 #include "dusk/frame_telemetry.hpp"
 #include "dusk/perf_report.hpp"
 #include "dusk/fifo_report.hpp"
+#include "dusk/gpu_groups_report.hpp"
 #include "dusk/game_clock.h"
 #include "dusk/gpu_boost.hpp"
 #include "dusk/logging.h"
@@ -238,6 +239,7 @@ struct Run {
     clock::time_point tourZoneStart;
     unsigned tourCreatedAtZoneStart = 0;
     fifo_report::Snapshot tourFifoAtStart{};
+    gpu_groups_report::Snapshot tourGpuGroupsAtStart{};  // 720p60 step 7
     game_clock::InterpTelemetry tourInterpAtStart{};
     interp_frames::Counters tourFramesAtStart{};
     frame_kind_waits::Counters tourKindsAtStart{};  // 720p60 step 0
@@ -1481,6 +1483,7 @@ void begin_tour_window() {
     r.measureStart = clock::now();
     r.createdAtWindowStart = created_pipelines();
     r.tourFifoAtStart = fifo_report::read_now();
+    r.tourGpuGroupsAtStart = gpu_groups_report::read_now();  // 720p60 step 7
     r.tourInterpAtStart = game_clock::interp_telemetry();
     r.tourFramesAtStart = game_clock::interp_frame_counters();
     r.tourKindsAtStart = frame_kind_waits::counters();
@@ -1524,6 +1527,7 @@ void end_tour_window(bool complete) {
     z.zoneTimes = zone_times(zones, profiled);
 
     z.fifo = fifo_report::window(r.tourFifoAtStart, fifo_report::read_now(), r.tourProfiledFrames);
+    z.gpuGroups = gpu_groups_report::window(r.tourGpuGroupsAtStart, gpu_groups_report::read_now());  // 720p60 step 7
     z.fifo.modeChangedDuringWindow = z.fifo.modeChangedDuringWindow || r.uniformModeChanged;
     z.uniformMismatchSection = aurora_gx_uniform_section_name(z.fifo.lastMismatchSection);
 

@@ -312,3 +312,115 @@ light zones gain worker time now that they run fifo_fast too (Ordon 57.03 -> 58.
 South Faron Woods (53.63) is a scene state, not a regression: its GPU time is ~12.5 or ~16.4 ms per frame across all
 tours whatever the build. Left: the GPU in Kakariko (17.5 ms) and in South Faron's heavy state (16.4 ms), and Hyrule
 Field's CPU side.
+
+## Step 7: where the GPU time goes, by draw phase (build 720p60-9, 2026-12-06)
+
+Kakariko Village (17.5 ms of GPU per frame) and South Faron Woods in its heavy state (16.4 ms) are GPU-bound at
+460 MHz, and raising the GPU clock is not an option. Before changing any rendering, measure which phases cost.
+
+What already existed: deko3d writes a GPU timestamp at every pass end, copy, conversion, the present and ImGui, and
+at every change of "group" (dk_encode.cpp, gpu_mark), only while something reads GPU times (tours). A group is the
+last GX debug marker, else the render pass's label; the running totals were readable only through dk_aurora.h, which
+nothing in the game called. The painter's phases are already wrapped in GX_DEBUG_GROUP (m_Do_graphic.cpp, ~57
+sites), but compiled out in Release, and turning on DUSK_GFX_DEBUG_GROUPS / AURORA_GFX_DEBUG_GROUPS would give every
+recorded command its own std::vector<std::string> of debug groups (a permanent CPU cost).
+
+What changed:
+- extern/aurora/lib/gfx/frame_packet.hpp, recording.cpp: with deko3d, debug markers are recorded without
+  AURORA_GFX_DEBUG_GROUPS (FramePacket::debugMarkers; Command keeps no group stack). dk_encode.cpp reads them
+  without the #ifdef. Markers cost a FIFO command and a string only when the game inserts one.
+- extern/aurora/include/aurora/tuning.h: aurora_gfx_gpu_groups(out, max, &frames), the per-group totals (name, ns,
+  segments, draws) and the frames added (g_groupFrames, under the group mutex). Non-deko3d builds: gfx/frame.cpp
+  returns 0.
+- include/helpers/gx_helper.h: on TARGET_PC Release, GX_DEBUG_GROUP(name, ...) inserts a marker `name` before the
+  phase and "(between groups)" after it, when g_duskGpuGroups is set (one branch per phase otherwise). A nested phase
+  sends the rest of its parent to "(between groups)".
+- src/m_Do/m_Do_graphic.cpp: g_duskGpuGroups. src/dusk/perf_core: perf-lab `gpu_groups = 0|1` (off by default),
+  applied by frame_telemetry.cpp at start-up and after a tour.
+- src/dusk/gpu_groups_report.{hpp,cpp} (new, game-free): end minus start of the totals, sorted by time; the tour
+  writes "gpu_groups" per zone (frames, total ms per frame, the 24 largest groups with ms, share, segments and
+  draws per frame, the rest folded). benchmark.cpp takes the readings with the FIFO ones.
+- Tests: benchmark_report_test (window by id, new groups from zero, sort, fold, JSON), perf_core_test (option);
+  test scripts and CMakeLists list the new file.
+
+Limits: the timestamps are not separated by barriers inside a pass, so a segment's time is when the GPU reached the
+next timestamp, i.e. overlapping work is charged to the later segment; the per-phase split is indicative, the total
+exact. The markers cost a little CPU: this tour gives the split, not the FPS.
+
+Console run (aleks2-deps/measurements/perf-lab-step7-gpu-groups): extended tour at 1785 / 460 / 1600, gpu_groups = 1.
+
+### Step 7 console result: 15 FPS, the predictive interpolation's lock (build 720p60-9)
+
+720p60-9 ran at 15.0 FPS from the title screen on, with or without `gpu_groups`, while 720p60-8 on the same console
+right after ran at ~58 (logs dusklight-20261206-190936/191919, tour-20261206-181023 in perf-lab-step7-gpu-groups).
+Settings, lab options, clocks (1785 / 460 / 1600) and the boot were identical. The report: every frame 4 vblanks,
+GPU 14.3 ms a frame (21 % busy), game thread busy ~15 ms of its 66.7 ms with none of the counted waits, two sim
+ticks a frame, and `frames_interpolated_rejected` = 450 of 450 (720p60-8: 0, 854 interpolated-only frames drawn).
+
+Cause (src/dusk/game_clock.cpp, 1.2.0-beta.1's interp_predict = p90): with no tick due, the loop draws an
+interpolated frame only if the 90th percentile of the last 32 interpolated-only frames fits before the tick;
+otherwise it sleeps to the tick. Its estimate learns only from the interpolated frames it lets through, and the ring
+is dropped only on a game_clock reset (unpause, rate change). An estimate that starts high (a load, a hitch, the
+first frames of a scene) therefore rejects every frame for good, and the sleep-then-two-ticks rhythm settled on 4
+vblanks a frame. The lock predates step 7; why 720p60-9 met it at boot twice and 720p60-8 not is not known (start-up
+timing), but nothing in step 7 can produce a wait.
+
+Fix (step 7b, build 720p60-10):
+- src/dusk/interp_probe.hpp (new, pure): after 60 predictive rejects in a row with no interpolated-only frame drawn,
+  the next 8 interpolated-only frames are drawn whatever the prediction says, and game_clock drops the p90 ring so the
+  prediction is made again from them. Where interpolation really does not fit, that costs 8 frames every ~2 s; where
+  the estimate was stale, 60 comes back. Logged ("interp: 60 predictive rejects in a row ...") the first three times,
+  then at powers of two.
+- game_clock.cpp: Probe::may_reject gates the prediction, on_reject after each predictive sleep, on_interp_only_frame
+  in advance(), reset() with the game_clock reset.
+- Tests: platforms/switch/tools/test-interp-probe.sh (counts; a model of the p90 decision in which the lock holds
+  without the probe and costs one run of 60 rejects with it; where nothing fits, one probe a run).
+
+### Step 7b console result and step 7c: a crash in the GPU groups (build 720p60-10 -> 720p60-11)
+
+720p60-10 ran at ~58 FPS (title 59.6, Outside Castle Town 58.4 in the tour; log dusklight-20261206-193403 in
+perf-lab-step7b-interp-probe). The lock did not occur in that session, so no probe ran ("interp: ... predictive
+rejects in a row" absent): the probe is in place, not yet seen working on the console.
+
+It then stopped at the second zone's arrival (F_SP103): "OUT OF MEMORY ... stopping with a crash report"
+(atmosphere crash report 01796582146_0559df3f980b8000). Stack: render worker, encode_op -> encode_pass ->
+intern_group -> std::string from a string_view of a garbage length -> operator new. The cause is step 7's: the
+render worker encodes sealed passes while the frame is still being recorded, and a DebugMarker command held an index
+into FramePacket::debugMarkers, a std::vector<std::string> that the FIFO thread was still appending to; a
+reallocation left the worker reading a freed string. gpu_groups = 1 only (no markers otherwise).
+
+Fix (step 7c, extern/aurora):
+- frame_packet.hpp: Command::Data gains `const char* debugMarkerLabel`; FramePacket::debugMarkers is back under
+  AURORA_GFX_DEBUG_GROUPS only (as upstream).
+- recording.cpp: with deko3d and without AURORA_GFX_DEBUG_GROUPS, insert_debug_marker interns the label in a
+  process-wide std::unordered_set (elements never move; mutex; at most 1024 names) and records its pointer.
+- dk_encode.cpp: reads the label from the command (the index path stays for AURORA_GFX_DEBUG_GROUPS builds).
+
+### Steps 7-7c result: the GPU split by draw phase (build 720p60-11, 2026-12-06)
+
+Extended tour at 1785 / 460 / 1600, gpu_groups = 1 (tour-20261206-184319-720p60-11, log dusklight-20261206-194240,
+in perf-lab-step7c-marker-labels). Completed, no crash; FPS equal to 720p60-8 zone by zone (within 1 FPS: the
+markers cost nothing measurable), 0 predictive rejects in every zone, no probe ran.
+
+GPU ms per frame, total and the indirect-screen phase (dComIfGd_drawIndScreen):
+
+| Zone | FPS | GPU total | drawIndScreen |
+|---|---|---|---|
+| Outside Castle Town - West | 58.39 | 14.71 | 0 |
+| Ordon Village | 57.63 | 12.98 | 0 |
+| Link's House | 58.17 | 14.05 | 0 |
+| Hyrule Field | 55.03 | 14.45 | 0 |
+| Castle Town | 59.03 | 13.14 | 0 |
+| South Faron Woods | 53.37 | 16.46 | 3.79 (41 draws) |
+| Kakariko Village | 50.48 | 17.45 | 5.28 (42 draws) |
+| Zora's Domain | 56.87 | 13.19 | 0 |
+| Lake Hylia | 58.78 | 12.93 | 0 |
+| Forest Temple | 59.71 | 11.65 | 0 |
+
+The two GPU-bound zones are the only ones that draw the indirect-screen list, and without it both would be at
+~12-13 ms like the others. South Faron's bimodal GPU time (~12.5 / ~16.4 ms, step 5-6) is the same ~3.8 ms. The list
+holds the sun's lens flare when it is not drawn in the sky (dKyw_drawSunlenz), the low cloud packet (dKyw_drawCloud),
+the senses' odour (dKyw_Odour_Draw) and the water pillar (d_k_wpillar). Other recurring costs everywhere: a dark-BG or
+BG opaque phase ~3 ms, conversions ~1.7 ms (9 a frame), the offscreen pass ~1.1-1.6 ms, present ~1.2 ms, the sky's
+translucent list 0.7-1.1 ms. Next: which of the indirect-screen packets runs in Kakariko and South Faron, and why
+~40 draws cost 4-5 ms.

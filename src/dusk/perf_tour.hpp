@@ -14,6 +14,7 @@
 // (platforms/switch/tools/test-perf-tour.sh).
 #include "dusk/benchmark_report.hpp"
 #include "dusk/fifo_report.hpp"
+#include "dusk/gpu_groups_report.hpp"
 #include "dusk/interp_frames.hpp"
 #include "dusk/perf_report.hpp"
 #include "dusk/shader_prep.hpp"
@@ -196,6 +197,7 @@ struct ZoneResult {
     std::vector<CpuZone> cpuZones;
     fifo_report::ZoneTimes zoneTimes;
     fifo_report::Window fifo;
+    gpu_groups_report::Window gpuGroups;  ///< 720p60 step 7: written when it has frames
     std::string uniformMismatchSection;
     std::uint64_t framesWithEvent = 0;  ///< frames of the window with an event running
     std::uint64_t framesWithUiVisible = 0;
