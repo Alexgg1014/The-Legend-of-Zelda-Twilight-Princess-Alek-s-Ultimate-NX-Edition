@@ -105,6 +105,7 @@ void apply_fast_paths() {
     __atomic_store_n(&aleks2_sdl_audio_play_wait, g_lab.audioPlayWait ? 1 : 0, __ATOMIC_RELAXED);
 #endif
     aurora_gx_set_fifo_quiet(g_lab.fifoQuiet);
+    aurora_gx_set_end_frame_mode(g_lab.endFrameMode);  // 720p60 step 1
 }
 }  // namespace
 
@@ -175,7 +176,7 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
     static constexpr std::string_view kRuntime[] = {
         "hud_fast", "minimap_pan", "swap_interval", "fifo_fast", "warmup_fade_boost", "arg_shield",
         "hud_cull_alpha0", "hook_fast", "vsync_relaxed", "mallinfo_guard", "audio_core", "gpu_level",
-        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict"};
+        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict", "end_frame_mode"};
     bool runtime = false;
     for (const auto k : kRuntime) {
         runtime = runtime || k == key;
@@ -217,6 +218,9 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
         g_duskMallinfoGuardWarmupOnly = g_lab.mallinfoGuardWarmupOnly;
     } else if (key == "audio_play_wait") {
         g_lab.audioPlayWait = parsed.audioPlayWait;  // 1.2.0-beta.1
+        apply_fast_paths();
+    } else if (key == "end_frame_mode") {
+        g_lab.endFrameMode = parsed.endFrameMode;  // 720p60 step 1
         apply_fast_paths();
     } else if (key == "interp_predict") {
         g_lab.interpPredictP90 = parsed.interpPredictP90;  // 1.2.0-beta.1: game_clock.cpp reads it every frame

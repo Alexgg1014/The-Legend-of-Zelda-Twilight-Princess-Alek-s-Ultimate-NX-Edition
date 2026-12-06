@@ -188,6 +188,7 @@ struct Run {
     fifo_report::Snapshot fifoAtStart{};
     bool uniformModeChanged = false;
     interp_frames::Counters framesAtStart{};
+    frame_kind_waits::Counters kindsAtStart{};  // 720p60 step 0
     std::uint64_t queuedFrames = 0;
     std::uint64_t queuedSum = 0;
 
@@ -239,6 +240,7 @@ struct Run {
     fifo_report::Snapshot tourFifoAtStart{};
     game_clock::InterpTelemetry tourInterpAtStart{};
     interp_frames::Counters tourFramesAtStart{};
+    frame_kind_waits::Counters tourKindsAtStart{};  // 720p60 step 0
     std::uint64_t tourProfiledFrames = 0;
 
     // H35: the saves block, held for the life of the run. end_run() releases it in order; if
@@ -359,6 +361,7 @@ void begin_measuring() {
     r.limiterWaitNsAtStart = game_clock::wait_total_ns(game_clock::WaitKind::Limiter);
     r.interpAtStart = game_clock::interp_telemetry();
     r.framesAtStart = game_clock::interp_frame_counters();
+    r.kindsAtStart = frame_kind_waits::counters();
     r.fifoAtStart = fifo_report::read_now();
     r.uniformModeChanged = false;
     r.queuedFrames = r.queuedSum = 0;
@@ -441,6 +444,8 @@ void describe_settings(JsonWriter& j) {
     j.boolean("pipeline_memo", s.game.pipelineMemo.getValue());
     // H35: diagnostic, runtime only (never in config.json); see the "uniforms" object.
     j.str("uniform_reuse_mode", fifo_report::mode_name(aurora_gx_get_uniform_reuse_mode()));
+    // 720p60 step 5: the AURORA_FIFO_FAST_* mask in effect (UNIFORM_IN_PLACE only over CPU-cached staging).
+    j.integer("fifo_fast_in_effect", static_cast<int>(aurora_gx_get_fifo_fast()));
     j.integer("max_frame_rate", s.video.maxFrameRate.getValue());
     j.boolean("vsync", s.video.enableVsync.getValue());
     j.boolean("lock_aspect_ratio_saved", s.video.lockAspectRatio.getValue());
@@ -724,6 +729,7 @@ std::string build_report(const FrameSummary& frames, const std::string& stamp, s
         fifo_report::write_fifo(j, w);
         fifo_report::write_uniforms(j, w, aurora_gx_uniform_section_name(w.lastMismatchSection));
         fifo_report::write_frame_waits(j, w);
+        fifo_report::write_frame_kinds(j, frame_kind_waits::delta(r.kindsAtStart, frame_kind_waits::counters()));
         fifo_report::write_derived(j, zone_times(zones, profiled), w);
     }
 
@@ -1477,6 +1483,7 @@ void begin_tour_window() {
     r.tourFifoAtStart = fifo_report::read_now();
     r.tourInterpAtStart = game_clock::interp_telemetry();
     r.tourFramesAtStart = game_clock::interp_frame_counters();
+    r.tourKindsAtStart = frame_kind_waits::counters();
     r.dockedAtStart = perf::is_docked();
     r.flipAtStart = dualscreen::flipActive();
     r.modeChanged = false;
@@ -1531,6 +1538,7 @@ void end_tour_window(bool complete) {
         .stalledSeconds = now.stalledSeconds - at.stalledSeconds,
     };
     z.interp.frames = interp_frames::delta(r.tourFramesAtStart, game_clock::interp_frame_counters());
+    z.frameKinds = frame_kind_waits::delta(r.tourKindsAtStart, frame_kind_waits::counters());  // 720p60 step 0
     z.interp.windowSeconds = z.measureSecondsWall;
     z.interp.stalledAtMeasureEnd = now.stalled;
 
@@ -2083,6 +2091,7 @@ bool start_tour(std::string& error) {
     report.interpQuality = s.game.interpolationQuality.getValue() == InterpQuality::Fancy ? "fancy" : "fast";
     report.predictiveInterpolation = s.game.predictiveInterpolation.getValue();
     report.uniformReuseModeAtStart = fifo_report::mode_name(aurora_gx_get_uniform_reuse_mode());
+    report.fifoFastAtStart = static_cast<int>(aurora_gx_get_fifo_fast());  // 720p60 step 5
     report.pipelineMemo = s.game.pipelineMemo.getValue();
     report.minimalHud = s.game.minimalHUD.getValue();
     report.dualScreen = s.game.dualScreen.getValue();

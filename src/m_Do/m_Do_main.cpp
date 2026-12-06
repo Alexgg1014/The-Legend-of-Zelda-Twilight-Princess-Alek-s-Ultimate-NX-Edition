@@ -63,6 +63,7 @@
 #ifdef __SWITCH__
 #include "dusk/benchmark.hpp"
 #include "dusk/director.hpp"
+#include "dusk/frame_kind_waits.hpp"  // aleks2 (720p60 step 0)
 #endif
 #ifdef __SWITCH__
 extern "C" void aleks2_exit_trace(const char* line);  // platforms/switch/source/switch_startup.cpp
@@ -314,6 +315,9 @@ void main01(void) {
         } // Events
 
         { DUSK_PROFSCOPE("Begin");
+#ifdef __SWITCH__
+        dusk::frame_kind_waits::frame_begin();  // aleks2 (720p60 step 0): measuring only
+#endif
         if (!aurora_begin_frame()) {
             DuskLog.debug("aurora_begin_frame returned false, skipping draw this frame");
             continue;
@@ -348,6 +352,10 @@ void main01(void) {
         } // UI
 
         const auto timing = dusk::game_clock::advance();
+#ifdef __SWITCH__
+        dusk::frame_kind_waits::frame_kind_known(
+            dusk::frame_kind_waits::kind_of(timing.interpolating, timing.numSimTicks));  // aleks2 (720p60 step 3)
+#endif
         if (timing.separatePresentation) {
             if (timing.numSimTicks > 0) {
                 dusk::interp::begin_frame(0.0f);
@@ -406,6 +414,10 @@ void main01(void) {
         { DUSK_PROFSCOPE("Present");
         aurora_end_frame();
         } // Present
+#ifdef __SWITCH__
+        dusk::frame_kind_waits::frame_end(
+            dusk::frame_kind_waits::kind_of(timing.interpolating, timing.numSimTicks));  // aleks2 (720p60 step 0)
+#endif
         DUSK_PROF_FRAME_END();
 
         FrameMark;

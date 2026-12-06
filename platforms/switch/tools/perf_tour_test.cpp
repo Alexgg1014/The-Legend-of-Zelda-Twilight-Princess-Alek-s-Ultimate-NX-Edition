@@ -296,6 +296,7 @@ pt::TourReport base_report() {
     r.interpRequestedMode = "unlimited";
     r.interpQuality = "fast";
     r.uniformReuseModeAtStart = "off";
+    r.fifoFastAtStart = 27;  // all but UNIFORM_IN_PLACE (uncached staging)
     r.mods = {{"rollandsprint", "1.0.0"}};
     r.zones.assign(pt::zones().size(), pt::ZoneResult{});
     r.returned = r.stateRestored = r.savesReenabled = true;
@@ -314,6 +315,7 @@ void test_reports() {
     std::ofstream("perf_tour_test.completed.json", std::ios::binary) << json;
     CHECK(contains(json, "\"schema\": \"dusklight-aleks-performance-tour\""));
     CHECK(contains(json, "\"heavy_zone_stalled\": true"));
+    CHECK(contains(json, "\"fifo_fast_in_effect\": 27"));  // 720p60 step 5
     CHECK(contains(json, "\"light_zone_recovered\": true"));
     CHECK(contains(json, "\"config_json_written\": false"));
     const std::string summary = pt::summary_text(completed, pt::zones());

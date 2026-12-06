@@ -47,8 +47,9 @@ struct LabOptions {
     unsigned stressIntervalMs = 2000;
     bool stressLadder = false;  // false: the DRS steps; true: 900 -> 720 -> 540 rows absolute
     // FIFO-opt: Aurora's GX FIFO fast paths (aurora_gx_set_fifo_fast), AURORA_FIFO_FAST_* bits.
-    // fifo_fast = off | all | a list of bind, idx, urep, pipe, pop (or 0-31). Off by default.
-    unsigned fifoFast = 0;
+    // fifo_fast = off | all | a list of bind, idx, urep, pipe, pop (or 0-31). 720p60 step 5: all by default, as in
+    // Aurora (normal users never read perf-lab.ini); Aurora still drops urep unless the staging slots are cached.
+    unsigned fifoFast = 31;
     // hud_fast: the minimap is redrawn only when its inputs change (d_map.cpp). rc9: on by default.
     bool hudFast = true;
     // minimap_pan: the minimap's path is rendered once with a margin and panned (d_map.cpp). V1-rc10: on by
@@ -141,6 +142,13 @@ struct LabOptions {
     // while the game runs.
     bool audioPlayWait = false;
     bool interpPredictP90 = true;
+    // 720p60 steps 1-2: end_frame_mode = sync | double | async -- how aurora_end_frame hands the frame's command stream
+    // to the FIFO worker (aurora_gx_set_end_frame_mode): 0 sync (one buffer, as before), 1 double (a second buffer
+    // swapped in before the wait; the wait itself unchanged), 2 async (the worker begins and ends the frame; the game
+    // thread waits only for the frame before, deko3d only). Can change while the game runs
+    // (tour_matrix = end_frame_mode:sync,async). 720p60 step 6: async by default, as in Aurora (normal users never
+    // read perf-lab.ini); a refused value keeps it.
+    unsigned endFrameMode = 2;
     std::string unknown;        // keys or values not understood, for the log
 };
 

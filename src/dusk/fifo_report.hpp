@@ -8,6 +8,7 @@
 // Nothing here resets a counter: Aurora's are cumulative since launch and a window is
 // always end minus start.
 #include "dusk/benchmark_report.hpp"
+#include "dusk/frame_kind_waits.hpp"
 #include "dusk/interp_frames.hpp"
 
 #include <aurora/tuning.h>
@@ -54,6 +55,8 @@ struct Window {
     std::uint64_t publishes = 0;
     std::uint64_t wakes = 0;
     std::uint64_t workerSleeps = 0;
+    std::uint64_t jobs = 0;   // 720p60 step 2: stream jobs the worker ran (async frame begins and ends)
+    double jobMs = 0.0;
     DrainWindow drains;
     std::array<DrainWindow, AURORA_FIFO_DRAIN_SITE_COUNT> sites{};
 
@@ -75,6 +78,9 @@ struct Window {
     double frameSlotWaitMs = 0.0;
     std::uint64_t stagingWaits = 0;
     double stagingWaitMs = 0.0;
+    double frameSlotWaitWorkerMs = 0.0;  // 720p60 step 2: the part waited on the FIFO worker (async frames)
+    double stagingWaitWorkerMs = 0.0;
+    std::uint64_t asyncFrames = 0;
     std::uint64_t renderItems = 0;
     double renderWorkMs = 0.0;
     // aleks2 (deko3d P1): the render worker's thread CPU, the draws it encoded, deko3d's GPU time
@@ -134,5 +140,9 @@ void write_derived(benchmark::JsonWriter& j, const ZoneTimes& zones, const Windo
 // Frame kinds over a window (interp_frames.hpp), as members of the caller's
 // "interpolation" object. `seconds` is the window's length for the two rates.
 void write_interp_frames(benchmark::JsonWriter& j, const interp_frames::Counters& window, double seconds);
+
+// aleks2 (720p60 step 0): the "frame_kinds" object, the game thread's frame and its waits by kind of frame
+// (frame_kind_waits.hpp), over a window.
+void write_frame_kinds(benchmark::JsonWriter& j, const frame_kind_waits::Counters& window);
 
 }  // namespace dusk::fifo_report

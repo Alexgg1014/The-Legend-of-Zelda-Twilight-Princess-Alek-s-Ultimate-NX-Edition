@@ -42,6 +42,8 @@ Window window(const Snapshot& start, const Snapshot& end, std::uint64_t frames) 
     w.publishes = end.fifo.publishes - start.fifo.publishes;
     w.wakes = end.fifo.wake_requests - start.fifo.wake_requests;
     w.workerSleeps = end.fifo.worker_sleeps - start.fifo.worker_sleeps;
+    w.jobs = end.fifo.jobs - start.fifo.jobs;
+    w.jobMs = ns_to_ms(end.fifo.job_ns - start.fifo.job_ns);
     w.drains = drain_delta(start.fifo.drains, end.fifo.drains);
     for (int i = 0; i < AURORA_FIFO_DRAIN_SITE_COUNT; ++i) {
         w.sites[static_cast<std::size_t>(i)] = drain_delta(start.fifo.drain_sites[i], end.fifo.drain_sites[i]);
@@ -64,6 +66,9 @@ Window window(const Snapshot& start, const Snapshot& end, std::uint64_t frames) 
     w.frameSlotWaitMs = ns_to_ms(end.waits.frame_slot_wait_ns - start.waits.frame_slot_wait_ns);
     w.stagingWaits = end.waits.staging_waits - start.waits.staging_waits;
     w.stagingWaitMs = ns_to_ms(end.waits.staging_wait_ns - start.waits.staging_wait_ns);
+    w.frameSlotWaitWorkerMs = ns_to_ms(end.waits.frame_slot_wait_ns_worker - start.waits.frame_slot_wait_ns_worker);
+    w.stagingWaitWorkerMs = ns_to_ms(end.waits.staging_wait_ns_worker - start.waits.staging_wait_ns_worker);
+    w.asyncFrames = end.waits.async_frames - start.waits.async_frames;
     w.renderItems = end.waits.render_items - start.waits.render_items;
     w.renderWorkMs = ns_to_ms(end.waits.render_work_ns - start.waits.render_work_ns);
     w.deko3d = end.render.deko3d;
@@ -125,6 +130,10 @@ void write_fifo(benchmark::JsonWriter& j, const Window& w) {
     j.num("worker_wakes_per_frame", per_frame(static_cast<double>(w.wakes), f), 2);
     j.integer("worker_sleeps_total", static_cast<std::int64_t>(w.workerSleeps));
     j.num("worker_sleeps_per_frame", per_frame(static_cast<double>(w.workerSleeps), f), 2);
+    // 720p60 step 2: with end_frame_mode async the worker also runs the gfx end and begin of each frame (jobs), its
+    // frame-slot and staging waits included; worker_busy + job_ms is the FIFO thread's frame.
+    j.integer("worker_jobs_total", static_cast<std::int64_t>(w.jobs));
+    j.num("worker_job_ms_per_frame", per_frame(w.jobMs, f), 3);
     j.integer("drain_calls_total", static_cast<std::int64_t>(w.drains.calls));
     j.num("drain_calls_per_frame", per_frame(static_cast<double>(w.drains.calls), f), 2);
     j.integer("drain_waits_total", static_cast<std::int64_t>(w.drains.waits));
@@ -177,6 +186,11 @@ void write_frame_waits(benchmark::JsonWriter& j, const Window& w) {
     j.num("frame_slot_wait_ms_per_frame", per_frame(w.frameSlotWaitMs, f), 3);
     j.integer("staging_waits", static_cast<std::int64_t>(w.stagingWaits));
     j.num("staging_wait_ms_per_frame", per_frame(w.stagingWaitMs, f), 3);
+    // 720p60 step 2: frames begun on the FIFO worker (end_frame_mode async) and the part of the two waits above
+    // spent there rather than on the game thread.
+    j.integer("async_frames", static_cast<std::int64_t>(w.asyncFrames));
+    j.num("frame_slot_wait_on_worker_ms_per_frame", per_frame(w.frameSlotWaitWorkerMs, f), 3);
+    j.num("staging_wait_on_worker_ms_per_frame", per_frame(w.stagingWaitWorkerMs, f), 3);
     j.integer("render_items", static_cast<std::int64_t>(w.renderItems));
     j.num("render_work_ms_per_frame", per_frame(w.renderWorkMs, f), 3);
     j.end_object();
@@ -240,6 +254,39 @@ void write_interp_frames(benchmark::JsonWriter& j, const interp_frames::Counters
                          "exists only because of interpolation); with_sim_tick = interpolating and a tick ran; "
                          "rejected = the prediction slept to the next tick instead of drawing an interpolated "
                          "frame; normal = no interpolation (off, or the governor stalled it)");
+}
+
+void write_frame_kinds(benchmark::JsonWriter& j, const frame_kind_waits::Counters& d) {
+    constexpr double kMs = 1e-6;
+    j.begin_object("frame_kinds");
+    j.str("note", "720p60 step 0, per kind of game-clock frame: the game thread's frame from aurora_begin_frame to the "
+                  "end of aurora_end_frame (the limiter's sleep after it is not in it), and the waits inside it: "
+                  "end_frame_drain = for the FIFO worker in aurora_end_frame; other_drain = for it anywhere else "
+                  "(GXDrawDone...); staging = for a staging slot the GPU still reads; frame_slot = for a frame slot. "
+                  "own = frame minus those waits");
+    for (std::size_t i = 0; i < frame_kind_waits::kKindCount; ++i) {
+        const auto kind = static_cast<frame_kind_waits::Kind>(i);
+        const auto& k = d.kinds[i];
+        const double frameMs = static_cast<double>(k.frameNs) * kMs;
+        const double endDrainMs = static_cast<double>(k.endDrainNs) * kMs;
+        const double otherDrainMs = static_cast<double>(k.otherDrainNs) * kMs;
+        const double stagingMs = static_cast<double>(k.stagingNs) * kMs;
+        const double slotMs = static_cast<double>(k.frameSlotNs) * kMs;
+        const Net own = net_ms(frameMs, endDrainMs + otherDrainMs + stagingMs + slotMs);
+        j.begin_object(frame_kind_waits::kind_key(kind));
+        j.integer("frames", static_cast<std::int64_t>(k.frames));
+        j.num("frame_ms_mean", per_frame(frameMs, k.frames), 3);
+        j.integer("frames_over_16_7_ms", static_cast<std::int64_t>(k.overBudget));
+        j.integer("frames_over_20_ms", static_cast<std::int64_t>(k.over20));
+        j.integer("frames_over_25_ms", static_cast<std::int64_t>(k.over25));
+        j.num("end_frame_drain_ms_per_frame", per_frame(endDrainMs, k.frames), 3);
+        j.num("other_drain_ms_per_frame", per_frame(otherDrainMs, k.frames), 3);
+        j.num("staging_wait_ms_per_frame", per_frame(stagingMs, k.frames), 3);
+        j.num("frame_slot_wait_ms_per_frame", per_frame(slotMs, k.frames), 3);
+        j.num("own_ms_per_frame", per_frame(own.ms, k.frames), 3);
+        j.end_object();
+    }
+    j.end_object();
 }
 
 }  // namespace dusk::fifo_report

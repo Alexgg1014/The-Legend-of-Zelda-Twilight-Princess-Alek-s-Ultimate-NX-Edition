@@ -2,6 +2,7 @@
 #include "dusk/sampler.hpp"
 
 #include "dusk/benchmark.hpp"
+#include "dusk/frame_kind_waits.hpp"
 #include "dusk/frame_telemetry.hpp"
 #include "dusk/logging.h"
 
@@ -25,6 +26,7 @@ inline constexpr borealis::Log Log{"sampler"};
 struct Sample {
     u64 pc, lr, f1, f2;
     char thread;  // v1.1-perf-lab: 'm' main, 'f' GX FIFO worker
+    char phase;   // 720p60 step 3: the main loop's phase when sampled (frame_kind_waits::phase_tag), for either thread
 };
 
 constexpr u64 kIntervalNs = 1'000'000;  // ~1 ms between samples
@@ -71,6 +73,7 @@ void sample_once(Target& t) {
     const Result rc = svcGetThreadContext3(&ctx, t.handle);
     Sample s{};
     s.thread = t.tag;
+    s.phase = frame_kind_waits::phase_tag(frame_kind_waits::current_phase());
     if (R_SUCCEEDED(rc)) {
         s.pc = ctx.pc.x;
         s.lr = ctx.lr;
@@ -129,17 +132,16 @@ void write_window() {
     std::snprintf(path, sizeof path, "sdmc:/switch/dusklight/cache/logs/profile-%s-%u.txt", zone, g_files++);
     if (std::FILE* f = std::fopen(path, "w")) {
         std::fprintf(f,
-            "# dusklight sampler v%d: build %s, NRO base 0x%llx, interval ~1 ms, %zu samples, zone %s\n"
-            "# %spc lr f1 f2 (absolute, hex; f1/f2 the return addresses of the first two frame records, 0 if none)\n",
-            g_wantFifo ? 2 : 1, benchmark::build_id().c_str(),
-            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(_start)), n, g_zone,
-            g_wantFifo ? "thread (m main, f GX FIFO worker) " : "");
+            "# dusklight sampler v3: build %s, NRO base 0x%llx, interval ~1 ms, %zu samples, zone %s\n"
+            "# thread (m main, f GX FIFO worker) phase (b between frames, s frame start, n normal, i interpolated "
+            "only, t with a sim tick) pc lr f1 f2 (absolute, hex; f1/f2 the return addresses of the first two frame "
+            "records, 0 if none)\n",
+            benchmark::build_id().c_str(), static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(_start)), n,
+            g_zone);
         for (size_t i = 0; i < n; ++i) {
             const Sample& s = g_buffer[i];
-            if (g_wantFifo) {
-                std::fprintf(f, "%c ", s.thread);  // v1.1-perf-lab: sampler v2 tags each sample with its thread
-            }
-            std::fprintf(f, "%llx %llx %llx %llx\n", static_cast<unsigned long long>(s.pc),
+            // 720p60 step 3: sampler v3 always tags the thread and the main loop's phase.
+            std::fprintf(f, "%c %c %llx %llx %llx %llx\n", s.thread, s.phase, static_cast<unsigned long long>(s.pc),
                 static_cast<unsigned long long>(s.lr), static_cast<unsigned long long>(s.f1),
                 static_cast<unsigned long long>(s.f2));
         }

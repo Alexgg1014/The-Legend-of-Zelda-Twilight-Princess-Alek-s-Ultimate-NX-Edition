@@ -1,0 +1,314 @@
+# 720p60: an asynchronous end of frame (design)
+
+Branch `perf/720p60`, from v1.2.0-beta.1. Target: 720p at a stable 60 FPS in handheld (Switch OLED, 1785 / 460 / 1600 MHz),
+deko3d, frame interpolation on (the game ticks at 30 Hz, every other presented frame is interpolated).
+
+## What the measurements say
+
+From the beta1 benchmarks and the main-thread profiles (aleks2-deps/measurements/beta1*, not in the repository):
+
+- Every frame ends in `aurora::end_frame` -> `gx::fifo::drain(EndFrame)` (lib/aurora.cpp:289): the game thread waits until
+  the FIFO worker has translated the whole frame. 2.9 ms per frame on average; 7-27 % of the game thread's samples.
+- The drain inside `GXDrawDone` (JFWDisplay::endFrame, in DrawRec) waits almost nothing (0.016 ms per call). It runs only on
+  frames that run a game tick (0.56 calls per frame). So on a tick frame the worker keeps up during the simulation, and
+  **the end-of-frame wait falls mostly on the interpolated frames**: the game thread draws one in ~4.6 ms, the worker needs
+  ~7.7 ms to translate it, and the game thread sits out the difference.
+- After that wait the game thread starts the next frame, often a tick frame. The tick frame therefore starts 3-6 ms later
+  than it could, and an interpolated frame is dropped when the tick frame does not end in time.
+- The other wait, for a staging slot in `gfx::begin_frame` (12-27 % of samples), is back-pressure from the GPU and the
+  display through the 4 deko3d staging slots. It was not counted by the telemetry on deko3d (fixed in this branch:
+  lib/gfx/frame.cpp, `wait_for_staging_buffer(slot, gpuWaited)`).
+
+### Step 0 result (build 720p60-2, 2026-12-06): the assumption above was wrong
+
+The `frame_kinds` telemetry (src/dusk/frame_kind_waits.hpp) splits the game thread's frame by kind. Extended tour,
+720p, shadows x4, 1785 / 460 / 1600 MHz:
+
+- The end-of-frame drain is **the same on both kinds of frame**: 1.3-4.9 ms per frame on interpolated frames and on tick
+  frames alike. It is not concentrated on the interpolated frames.
+- Tick frames also wait 4-9.5 ms for a staging slot (the GPU still drawing the interpolated frame before), interpolated
+  frames 0-2.5 ms.
+- Own work on tick frames: 6.3-17.4 ms (Hyrule Field 13.3, Zora's Domain 14.1, Kakariko 17.4).
+- Tick frame = own work + drain + GPU wait; 40-97 % of tick frames are over 16.7 ms.
+
+So the asynchronous end of frame takes 1.3-4.9 ms off every frame the game thread runs, the tick frames included, and
+moves the staging wait off the game thread. It is necessary but not enough: where the GPU needs 16.7 ms or more per frame
+(Kakariko, South Faron Woods in some runs) the GPU is the ceiling, and in Hyrule Field, Zora's Domain and Kakariko the tick
+frame's own work is near or over the budget by itself.
+
+## The idea
+
+Let the game thread hand the end of frame N to the FIFO worker and start frame N+1 at once. The worker, after translating
+frame N's commands, runs what `aurora::end_frame` runs after the drain, then frame N+1's `gfx::begin_frame`, then goes on
+with frame N+1's commands. The game thread is at most one frame ahead of the worker.
+
+What it buys: the 3-6 ms the game thread spends waiting after an interpolated frame overlap with the next frame's
+simulation. The staging-slot wait moves to the worker too (it is part of `gfx::begin_frame`).
+
+## What has to change
+
+1. **The FIFO stream, double-buffered.** Today one buffer is reset by `drain()` (`sStreamBase = target; sBufferSize = 0`).
+   With two buffers, the game thread writes frame N+1 into the other one while the worker reads frame N. `sPublished` and
+   `sProcessed` stay absolute stream positions; a frame boundary records where each frame ends. The game thread blocks only
+   when it wants to start frame N+2 in a buffer the worker has not finished (one frame of slack, like today's slot pool).
+   `patch_u32` and display lists work within the current buffer, as now.
+2. **An end-of-frame job on the worker.** At the boundary the worker runs, in order: `fifo::end_frame`
+   (`clear_draw_cache`, worker state already), `texture::end_frame` (takes its own mutex; to be checked for game-thread-only
+   state), `gfx::finish`, `gfx::end_frame(callback)` with the ImGui draw data frozen on the game thread when it handed the
+   frame over, then `gfx::begin_frame` + `fifo::begin_frame` for frame N+1.
+3. **The recorder is the worker's.** `begin_recording` / `current_frame_packet` move with `gfx::begin_frame`. Anything on
+   the game thread that records into the frame directly must either go through the stream or force the synchronous path:
+   - RmlUi (`rmlui::record_frame` in `aurora::end_frame`, lib/rmlui/WebGPURenderInterface.cpp);
+   - the mods' gfx service (src/dusk/mods/svc/gfx.cpp) and the dual-screen layout (src/dusk/dualscreen.cpp);
+   - aux passes (lib/gfx/recording.cpp, which already drain first).
+4. **A fallback, per frame.** A frame with an RmlUi overlay on screen, a mod drawing through the gfx service, dual screen
+   or an aux pass ends synchronously, exactly as today. In plain gameplay none of these is active, which is the case the
+   target is about.
+5. **A switch.** `perf-lab.ini end_frame_mode = sync | double | async` (as built: one key for steps 1 and 2), off by
+   default, readable at run time like `fifo_quiet`, so the tour can A/B it (`tour_matrix = end_frame_mode:sync,async`).
+
+## Risks and how they are checked
+
+- Ordering between three threads (game, FIFO worker, render worker): every hand-over is one release store and one acquire
+  load, like the stream positions today; the end-of-frame job runs only on the worker, so `gfx::*` keeps a single caller.
+- Game code that reads back GPU results in the same frame: `GXDrawDone` still drains (it waits for the whole stream,
+  including a pending end of frame); `GXPeekZ` reads snapshots and never waits.
+- A missed case of item 3 shows as a crash or a wrong picture, not as a slowdown. Checked with the 8-spot check tour
+  (screenshots in the Album) with the switch at 0 and at 1, before any timing comparison.
+- Hook targets: no game function changes; the change is inside Aurora.
+
+## Steps
+
+0. Measure first (telemetry only): the end-of-frame drain wait split by interpolated and tick frames, to confirm where it
+   falls and size the gain.
+1. Double-buffered stream behind the switch, end of frame still synchronous (no behaviour change; the tour must match).
+2. The end-of-frame job on the worker, with the fallback.
+3. Check tour at 0 and 1, then the extended Performance Tour with `tour_matrix = async_end_frame:0,1`.
+
+## Step 1 result (build 720p60-3, 2026-12-06)
+
+Extended tour, `tour_matrix = end_frame_mode:sync,double` (heavy zones), 1785 / 460 / 1600 MHz, shadows x4. No glitch,
+no crash. Frame times equal (Outside Castle Town W 53.98 / 53.78 FPS, Hyrule Field 50.88 / 50.39, Castle Town 57.38 /
+57.44; sync always ran first, on a cold cache). The counted end-of-frame drain fell by 1.0-2.3 ms per frame and the
+game thread's "own" time rose by the same amount: `retire_buffer` takes `sBufferMutex` before the drain timer starts, and
+the worker held that mutex for the whole of each `process()` call, so the wait moved into the swap, uncounted. Fixed in
+step 2 (the retired buffer is translated outside the mutex).
+
+The same run sizes the rest. GPU 12-14.5 ms per frame in every zone but Kakariko (17.2): the GPU fits the budget
+almost everywhere. FIFO worker 5-10 ms per frame. The game thread is what misses it: a tick frame is 16-22 ms of which
+2-4.5 are the end-of-frame drain and 3.6-5.9 the staging wait, while an interpolated frame is 9-13 ms. Two frames
+together (tick + interpolated, 25-34 ms) fit in 33.3 ms in most zones; they do not fit one at a time because every frame
+is synchronous. One frame of slack between the game thread and the rest of the pipeline is what lets the light frame pay
+for the heavy one.
+
+## Step 2: what changed (build 720p60-4)
+
+`end_frame_mode = async` (perf-lab.ini; `aurora_gx_set_end_frame_mode(2)`). Off by default; sync and double unchanged.
+
+- **Stream jobs** (extern/aurora/lib/gx/fifo.{hpp,cpp}). `queue_job(fn)` queues a function at the current end of the
+  stream; the worker runs it after every command written before it and before any written after it. A ring of 8:
+  the game thread fills a slot, publishes the stream up to the job, then `sJobsQueued` (release); the worker loads
+  `sPublished` then `sJobsQueued`, translates up to the job, runs it, then publishes `sJobsDone` (release). Its sleep
+  condition includes "no job pending"; the waits use the same Dekker rule as `fifo_quiet`.
+- **`drain()` waits for the jobs too** (`wait_worker(target, jobs)`), and no longer returns at once on an empty buffer
+  while a job or a retired buffer is ahead of the worker. Every caller that touches the gfx recorder from the game
+  thread already drains first (aux passes, `push_custom_draw`, `push_encoder_task`, `create_pass`, `resolve_pass`,
+  `drain_fifo`, the mods' gfx stages via `AuroraGXSync`), so that contract holds unchanged: after a drain the worker is
+  idle and every queued job has run.
+- **`hand_over_frame(beginJob, endJob)`**: waits until the frame's begin job has run (which puts the worker past the
+  previous frame's commands), takes the previous retired buffer back, retires the current one, queues the end job.
+  The wait is counted as the EndFrame drain, so `frame_kinds.end_frame_drain` now reads "waiting for the frame before".
+- **The retired buffer is translated outside `sBufferMutex`** (the step 1 finding). The game thread never writes, grows
+  or frees a retired buffer; it takes it back only when `sProcessed` is past its end.
+- **aurora.cpp**: with async enabled and deko3d active, `begin_frame` queues `gfx::begin_frame(true)` as a job and
+  returns true at once (deko3d's begin cannot fail: its staging buffers are always mapped). `end_frame` freezes ImGui,
+  computes the viewport and takes the latency probe on the game thread as before, then hands the frame over with a job
+  running, in the synchronous order, `fifo::end_frame_on_worker` (`clear_draw_cache`), `texture::end_frame`,
+  `gfx::finish`, `gfx::end_frame(present)`. The present callback is the same code, moved to `make_present_callback`.
+- **Fallback, per frame**: an RmlUi document showing (`rmlui::is_showing`, new; `record_frame` uses it) ends the frame
+  synchronously; the drain waits for its begin job first. Dawn (not deko3d) and the other modes begin synchronously;
+  `wait_for_jobs()` first, so a frame handed over before has ended. `fifo::shutdown` waits for the jobs too.
+- **gfx/frame.cpp**: `g_frameIndex` atomic (relaxed; the worker advances it while the mods' gfx service reads
+  `current_frame()` on the game thread). `begin_frame(onWorker)`: the frame-slot and staging waits are still counted in
+  the totals and also apart (`AuroraFrameWaitStats.*_wait_ns_worker`, `async_frames`).
+- **Telemetry**: `fifo.worker_job_ms_per_frame` (the worker's gfx begin/end, their waits included: worker_busy +
+  job_ms is the FIFO thread's frame), `frame_waits.async_frames`, `*_wait_on_worker_ms_per_frame`; `frame_kinds`
+  subtracts only the game thread's own staging and frame-slot waits.
+
+What the review found safe without a fallback: dual screen and the mods' gfx service (they drain first; on deko3d the
+present is single-screen anyway), `GXDrawDone` (a drain), `GXPeekZ` (snapshots), `texture::end_frame` (under its own
+mutex; on the worker it also runs in stream order with the texture loads it ages), ImGui (frozen data is a shared_ptr
+copy; the render worker already used it after `end_frame` returned), the render worker's queue (mutex, several
+producers already).
+
+Not changed and to watch: the FIFO worker's stack (it now runs `gfx::end_frame`/`texture::end_frame`, which ran on the
+game thread; the worker already runs the heavier texture conversion), and input latency (the game thread may now be
+one frame ahead of the present: the latency probe's 30 s summary in the log shows it).
+
+Checked on the host: platforms/switch/tools/test-fifo-double-buffer.sh, the real fifo.cpp under ThreadSanitizer, with a
+plain-struct stand-in for the gfx recorder touched exactly where the real one is (begin/end jobs or game thread, every
+command, after mid-frame drains): sync, double, async, modes switched at random between frames, a slow worker, the
+synchronous fallback, stats, shutdown with a frame handed over, re-init. 7.0 M commands, 2490 frames, no report. A
+planted read of the recorder right after `hand_over_frame` (no drain) is reported, so the test can see the mistake it is
+there for. One suppression: the pre-existing upstream race on `detail::sBufferSize` (write_data's unlocked fast path
+against process_to's bounds assert), not part of this work.
+
+## Step 2b: the boot crash of 720p60-4 (2026-12-06)
+
+720p60-4 with `end_frame_mode = async` crashed at boot, right after the first deko3d present ("Starting the game", then
+back to the HOME menu). Atmosphère's report: data abort at 0x48 on the FIFO worker, in
+`gfx::get_render_target_size` <- `gx::set_logical_viewport` <- `fifo::handle_xf` <- `fifo::process`: the worker translated
+a viewport command with no gfx frame begun. Log and report: aleks2-deps/measurements/720p60-4-crash.
+
+Cause: the game writes GX commands between `aurora_end_frame` and `aurora_begin_frame` too. Synchronously they wait in the
+buffer (publish needs a begun frame) and are translated after `gfx::begin_frame`. Step 2 queued the begin job at the end
+of the stream, after them, so the worker reached them first. The host test never wrote between frames, so it could not
+see it.
+
+Fix (extern/aurora/lib/gx/fifo.{hpp,cpp}, aurora.cpp):
+- `queue_begin_job` queues the begin job where the last frame ended (`sFrameEndPos`, set by `hand_over_frame` and by
+  `end_frame` after the synchronous drain; 0 before the first frame), so before the commands written since. Jobs keep
+  stream order (asserted: a job's position never goes back).
+- `wait_for_jobs` waited up to the end of the buffer, unpublished commands written between frames included, which hangs.
+  It waits up to what is published. (Found by the extended test before reaching the console: a switch from async back
+  to sync would have frozen the game.)
+- Host test: commands are written between frames now, and every command must find a frame begun. With the old placement
+  the test reports "a command outside a begun frame" (checked by reverting it in a copy), with the fix it passes under
+  ThreadSanitizer: 6.35 M commands, 2490 frames.
+
+## Step 2 result (build 720p60-5, 2026-12-06)
+
+Extended tour at 1785 / 460 / 1600, Quality preset capped at 60, `tour_matrix = end_frame_mode:sync,async` (heavy
+zones), plus a few minutes of play in async (pause menu, map, cutscene, loading): no crash, no visual problem.
+
+- Outside Castle Town W: 53.97 -> 57.00 FPS, 1% low 36.1 -> 41.4, p95 24.2 -> 20.4 ms.
+- Hyrule Field: 49.65 -> 53.14 FPS, 1% low 20.0 -> 31.7, p95 29.2 -> 25.2 ms.
+- Castle Town: 57.47 -> 59.16 FPS, 1% low 40.7 -> 47.1, p95 21.2 -> 18.2 ms.
+
+The staging wait moved off the game thread as designed (0 there; 1.9-5.6 ms per frame on the worker). The tick frame
+is 1.7-2 ms shorter. What the game thread still waits for: the hand-over (the worker beginning this frame: 4.5-7 ms on
+interpolated frames, the worker being busy with the tick frame before), and GXDrawDone (~1 ms per frame, behind the
+begin job's staging wait). The latency probe shows a few ms more at most. Details: aleks2-deps/measurements/720p60-5.
+
+What limits next: the tick frame's own work (Hyrule Field 14.1 ms, Zora's Domain 14.2, Kakariko 20.7) and the FIFO
+worker's translation of a tick frame (up to 9.8 ms), which the interpolated frame after it waits for; Kakariko's GPU
+(17.3 ms), which tracks memory bandwidth (EMC 2133 vs 1600: 12-15 % less GPU time).
+
+## Step 3: a profile of the frames with a tick (build 720p60-6)
+
+The main-thread profiles so far (beta1, sync, wrong clocks) mixed every kind of frame. What is over budget is the frame
+with a simulation tick, so the sampler now says which kind of frame each sample fell in. Measuring only.
+
+- src/dusk/frame_kind_waits.{hpp,cpp}: `Phase` (b between frames, s frame start, n normal, i interpolated only,
+  t with a sim tick), kept in one relaxed atomic by the main loop: Start in `frame_begin`, the frame's kind in
+  `frame_kind_known` (m_Do_main.cpp, right after `game_clock::advance`), Between in `frame_end`.
+- src/dusk/sampler.cpp: sampler v3, every line `<thread> <phase> pc lr f1 f2`; the phase is the main loop's when the
+  sample was taken, for the FIFO worker's samples too (what the worker translates during a tick frame).
+- platforms/switch/tools/profile_report.py: reads v1-v3; per thread, the share of each phase, then `--phase t` (or
+  `it`, ...) keeps only those samples. Host tests: test-profile-report.sh (v3 sample, phase shares, the filter, v1
+  still read), benchmark_report_test.cpp (the tag letters).
+
+Run: aleks2-deps/measurements/perf-lab-step3-profile (perf-lab.ini: extended tour, async, profile_main = 1,
+profile_fifo = 1, no free-run window; the ELF and its nm listing kept for the symbols).
+
+### Step 3 result (build 720p60-6, 2026-12-06)
+
+Profiled extended tour at 1785 / 460 / 1600 (and two more at 1020 / 307 / 1331 and 1224 / 460 / 2933), async on.
+Main thread on tick frames, ms per frame: waiting for the FIFO worker 4.0-6.4 (hand-over + GXDrawDone), GX immediate
+calls 1.5-2.9, interpolation layer 1.3-2.3, matrix math 0.7-1.2, collision 0.4-1.2, J3D draw 0.7-0.9, actor framework
+0.5-1.0, skeletons 0.5-0.8, memmove 0.4-0.7, HUD ~0.5, other game code 2.4-3.4. The wait is worker-bound in Hyrule Field
+and Zora's Domain (worker_busy 9.5-9.8 ms per frame, little staging) and GPU-bound in Kakariko and South Faron Woods
+(staging waits 6-7 ms per frame on the worker). GXDrawDone stays blocking: it is the game's own sync point before it
+reuses buffers. The FIFO worker has no single hot spot: per-draw uniform dedupe (hash, compare, copy), pipeline hash,
+uniform fill, XF copies, and lock waits on the render queue and the gfx caches. At 1224 / 460 / 2933 the game thread's
+own work is the same as at 1785 / 460 / 1600: it is memory-bound. Details: aleks2-deps/measurements/720p60-6-profile.
+
+## Step 4: the FIFO worker's per-draw cost -- measure what exists first (2026-12-06)
+
+The 720p60-6 profile of the worker (Hyrule Field, Zora's Domain) is the original per-draw path everywhere: every
+uniform block hashed with XXH3 and copied (push_full), the pipeline config hashed in full (refresh_pipeline), uniforms
+filled into a scratch block. Aurora already has fast paths for exactly these (`fifo_fast`, AURORA_FIFO_FAST_*: bind
+memo, direct indices, uniforms in place, active-stage pipeline hash and compare; tuning.h), and CPU-cached staging slots
+(`dk_cached_upload`, COS_DK_CACHED_UPLOAD; the CPU writes every vertex, index, uniform and storage byte there, into
+uncached memory by default). Both are off by default, with the note "the console A/B tour decides"; no console verdict
+is recorded. The worker's lock waits are not the lever: BoundedQueue::push waits because the render queue is full
+(the render worker busy), not on a contended mutex.
+
+So no new code before measuring them. Host check on this tree: tests/fifo_opt/run-uniform-in-place-equivalence.sh,
+200 000 randomized draws, UNIFORM_IN_PLACE byte for byte the original path. (tests/h35/run-uniform-off-equivalence.sh
+compares against a historical commit absent from this checkout; not run.)
+
+Console runs, build 720p60-6, async on, profiler off (aleks2-deps/measurements/perf-lab-step4-fifo-fast):
+- tour A: dk_cached_upload = 0, `tour_matrix = fifo_fast:off,all`;
+- tour B: dk_cached_upload = 1 (read at start-up: relaunch), same matrix.
+Four configurations on the heavy zones (Outside Castle Town W, Hyrule Field, Castle Town). What the worker gains shows
+in fifo.worker_busy_ms_per_frame; what the game thread gains, in frame_kinds (the hand-over and GXDrawDone waits).
+
+### Step 4 result (2026-12-06)
+
+Tours A and B at 1785 / 460 / 1600 (aleks2-deps/measurements/720p60-6-fifo-fast). The two options only pay together:
+`fifo_fast = all` over uncached staging is worse (worker +0.6 to +1.1 ms per frame; UNIFORM_IN_PLACE reads the
+previous block back from uncached memory to compare); cached staging alone gains 0.1-0.3 ms; cached + all takes
+0.3-1.0 ms per frame off the worker and 0.3-1.6 ms off the game thread's wait on tick frames: Hyrule Field 53.35 ->
+55.59 FPS, p95 24.8 -> 22.6 ms; Outside Castle Town W 57.16 -> 58.38 FPS, 1% low 40.0 -> 45.3. GPU unchanged.
+Candidate defaults: dk_cached_upload = 1 with fifo_fast = all, never all without cached staging.
+
+## Step 5: cached staging and `fifo_fast = all` by default (build 720p60-7, 2026-12-06)
+
+After the step 4 tours (no visual defect seen on the console), the winning pair becomes the default for everyone.
+perf-lab.ini is read in developer mode only, so the defaults live in Aurora; perf_core only mirrors them.
+- extern/aurora/lib/deko/dk_encode.cpp: COS_DK_CACHED_UPLOAD defaults to 1 (cached_upload()). `dk_cached_upload = 0`
+  in perf-lab.ini still sets the variable to 0 and goes back to uncached slots. staging_create, once its slots are
+  cached, allows every fast path (gx::set_fifo_fast_allowed(AURORA_FIFO_FAST_ALL)).
+- extern/aurora/lib/gx/command_processor.cpp: g_fifoFast is now always requested & allowed (under a mutex; the FIFO
+  thread still reads the atomic once per use). requested: AURORA_FIFO_FAST_ALL by default, set by
+  aurora_gx_set_fifo_fast. allowed: everything but UNIFORM_IN_PLACE until the deko3d staging says it is cached.
+  So in-place uniforms never run over uncached staging (step 4: worse there) nor on Dawn (never measured).
+  aurora_gx_get_fifo_fast returns the mask in effect. shader_info.hpp declares set_fifo_fast_allowed. The host
+  equivalence driver defines its own g_fifoFast and does not link command_processor.cpp: unchanged.
+- src/dusk/perf_core.hpp: LabOptions::fifoFast defaults to 31 (all), as Aurora; a refused value keeps it.
+- Reports: the tour report and the benchmark settings gain `fifo_fast_in_effect` (aurora_gx_get_fifo_fast at the
+  start: 31 with cached staging, 27 without), because the requested mask no longer says what ran.
+- Comments updated: tuning.h (AuroraFifoFastPath), perf_core.cpp (dk_* switches), frame_telemetry.cpp unchanged
+  (it still applies g_lab.fifoFast, now 31 when the file has no key).
+- Tests: perf_core_test (default 31, refused values keep 31), perf_tour_test (`fifo_fast_in_effect` written).
+  Host tests test-perf-core, test-benchmark-report, test-perf-tour, test-diagnostic-run, test-perf-profile,
+  test-profiler-ladder, test-profile-report pass; uniform in-place equivalence still byte for byte (200 000 draws).
+- Consequence for perf-lab A/B: `dk_cached_upload = 0` with `fifo_fast = all` now runs 27, not 31 (step 4 tour A's
+  "all" can no longer be reproduced; it is the measured bad case).
+
+Build note: the repository moved under aleks2-deps, and one Dawn/abseil object path became 261 characters, over
+MAX_PATH for the devkitA64 `ar` (CMAKE_OBJECT_PATH_MAX does not shorten it with Ninja). The old CMakeCache.txt and
+CMakeFiles were kept as *.old-path, the tree reconfigured with FETCHCONTENT_FULLY_DISCONNECTED=ON (existing _deps),
+and ninja run from a short junction (aleks2-deps\sb -> build\switch-beta) so relative paths stay under the limit.
+
+Build 720p60-7 was not run on the console: step 6 followed at once, and 720p60-8 checks both.
+
+## Step 6: the asynchronous end of frame by default (build 720p60-8, 2026-12-06)
+
+Steps 2-4 ran every tour with `end_frame_mode = async` from perf-lab.ini, i.e. in developer mode only; a normal
+player still had the synchronous end of frame. Async becomes the default (step 2 result: +1.7-3.5 FPS, 1% low +5-12;
+no defect seen on the console since 720p60-5).
+- extern/aurora/lib/gx/fifo.cpp: sEndFrameMode defaults to 2. aurora.cpp takes the async path only with deko3d
+  (begin_frame queues the begin job only when gfx::dk::active(); end_frame needs that job), so other renderers stay
+  sync; a frame with an RmlUi document showing still ends synchronously. An unknown value set later still means 0.
+- extern/aurora/include/aurora/tuning.h: the end_frame_mode comment says so.
+- src/dusk/perf_core.hpp: LabOptions::endFrameMode defaults to 2 (apply_fast_paths applies g_lab after a lab file or
+  a tour matrix; a refused value keeps it). `end_frame_mode = sync` in perf-lab.ini still goes back.
+- Tests: perf_core_test (default 2, refused value keeps 2), fifo_double_buffer_test (default 2 before any change;
+  all checks pass under ThreadSanitizer), and every host test of step 5 again.
+
+Console check (aleks2-deps/measurements/perf-lab-step6-defaults, build 720p60-8): extended tour at 1785 / 460 / 1600,
+perf-lab.ini with no end_frame_mode, dk_* or fifo_fast key. Expected: log "staging slots CPU-cached", report
+`fifo_fast_in_effect: 31`, fifo.async_frames > 0, and the heavy zones as in step 4 tour B's `all` rows (Hyrule
+Field ~55.6 FPS).
+
+### Steps 5-6 result (build 720p60-8, 2026-12-06)
+
+Extended tour at 1785 / 460 / 1600 with nothing forced (aleks2-deps/measurements/perf-lab-step6-defaults, SUMMARY.md).
+The defaults took effect (log: staging CPU-cached, end_frame_mode=async; report: fifo_fast_in_effect = 31, async
+frames counted). The heavy zones match step 4's best rows (Hyrule Field 55.72 FPS, Outside Castle Town W 58.47); the
+light zones gain worker time now that they run fifo_fast too (Ordon 57.03 -> 58.61 FPS, 1% low 44.6 -> 49.2).
+South Faron Woods (53.63) is a scene state, not a regression: its GPU time is ~12.5 or ~16.4 ms per frame across all
+tours whatever the build. Left: the GPU in Kakariko (17.5 ms) and in South Faron's heavy state (16.4 ms), and Hyrule
+Field's CPU side.

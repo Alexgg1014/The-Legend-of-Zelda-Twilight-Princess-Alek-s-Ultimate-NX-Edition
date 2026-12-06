@@ -135,6 +135,16 @@ static void test_options() {
         CHECK(o.mallocDirect && o.rwlockQuiet && o.fifoQuiet && o.unknown.empty());
         CHECK(describe(o).find("malloc_direct=1 rwlock_quiet=1 fifo_quiet=1") != std::string::npos);
         CHECK(!parse_lab_options("fifo_quiet = maybe\n").unknown.empty());
+    // 720p60 step 1: end_frame_mode = sync | double | async; step 6: async by default.
+    CHECK(d.endFrameMode == 2);
+    CHECK(parse_lab_options("end_frame_mode = double\n").endFrameMode == 1);
+    CHECK(parse_lab_options("end_frame_mode = sync\n").endFrameMode == 0);
+    // 720p60 step 2: async
+    CHECK(parse_lab_options("end_frame_mode = async\n").endFrameMode == 2);
+    CHECK(describe(parse_lab_options("end_frame_mode = async\n")).find("end_frame_mode=async") != std::string::npos);
+    const auto badMode = parse_lab_options("end_frame_mode = triple\n");
+    CHECK(badMode.endFrameMode == 2 && !badMode.unknown.empty());  // refused, default kept
+    CHECK(describe(parse_lab_options("end_frame_mode = double\n")).find("end_frame_mode=double") != std::string::npos);
     }
     CHECK(parse_lab_options("dbg_copy_shape_match=1\n").debugFlags == 8);
     CHECK(parse_lab_options("wii_record=1\n").wiiRecord && !parse_lab_options("").wiiRecord);
@@ -147,17 +157,17 @@ static void test_options() {
     CHECK(parse_lab_options("hud_fast=1\n").hudFast);
     CHECK(describe(parse_lab_options("hud_fast=on\n")).find("hud_fast=1") != std::string::npos);
     // FIFO-opt fast paths
-    CHECK(parse_lab_options("").fifoFast == 0);
+    CHECK(parse_lab_options("").fifoFast == 31);  // 720p60 step 5: all by default
     CHECK(parse_lab_options("fifo_fast=all\n").fifoFast == 31);
     CHECK(parse_lab_options("fifo_fast=pipe,pop\n").fifoFast == 24);
     CHECK(parse_lab_options("fifo_fast=31\n").fifoFast == 31);
-    CHECK(parse_lab_options("fifo_fast=32\n").fifoFast == 0);
+    CHECK(parse_lab_options("fifo_fast=32\n").fifoFast == 31);  // refused, default kept
     CHECK(parse_lab_options("fifo_fast = bind, urep\n").fifoFast == 5);
     CHECK(parse_lab_options("fifo_fast=idx\n").fifoFast == 2);
     CHECK(parse_lab_options("fifo_fast=3\n").fifoFast == 3);
     CHECK(parse_lab_options("fifo_fast=all\nfifo_fast=off\n").fifoFast == 0);
     o = parse_lab_options("fifo_fast=bind,turbo\nfifo_fast=99\n");
-    CHECK(o.fifoFast == 0 && !o.unknown.empty());
+    CHECK(o.fifoFast == 31 && !o.unknown.empty());  // both refused, default kept
     CHECK(describe(parse_lab_options("fifo_fast=idx,bind\n")).find("fifo_fast=bind,idx") != std::string::npos);
     // V1-rc16: renderer A/B switches go to the environment Aurora reads at start-up; none set without the file
     unsetenv("COS_DK_ZCULL");

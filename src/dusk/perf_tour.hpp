@@ -200,6 +200,7 @@ struct ZoneResult {
     std::uint64_t framesWithEvent = 0;  ///< frames of the window with an event running
     std::uint64_t framesWithUiVisible = 0;
     Interpolation interp;
+    frame_kind_waits::Counters frameKinds;  ///< 720p60 step 0: over the measurement window
     Loading loading;
     Environment env;
     // V1-c1: every frame of the window (frame_telemetry.hpp) and the GPU timing state.
@@ -233,6 +234,9 @@ struct TourReport {
     std::string interpRequestedMode, interpQuality;
     bool predictiveInterpolation = false;
     std::string uniformReuseModeAtStart;
+    // 720p60 step 5: the AURORA_FIFO_FAST_* mask in effect at the start (aurora_gx_get_fifo_fast): what was asked
+    // for, less UNIFORM_IN_PLACE when the staging slots are not CPU-cached. -1: not read.
+    int fifoFastAtStart = -1;
     bool pipelineMemo = false;
     // V1-rc5: Minimal HUD hides the field minimap, which redraws itself every frame (~800 GX draws in Castle
     // Town): a tour with it off is not comparable with one with it on (the "H35 -> rc4 FIFO regression" was this).
