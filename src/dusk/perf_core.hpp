@@ -22,7 +22,8 @@ namespace dusk::perf {
 //                              (AURORA_FIFO_FAST_UNIFORM_IN_PLACE: uniforms built in place in the staging slot)
 //   dk_skip_present_clear = 1  the present's colour clear left out when the picture covers the image
 //   dk_zcull = 1               the queue's zcull (COS_DK_ZCULL); SwitchWakerHD saw depth-biased decals lose tiles
-//   dk_compression = 1         hardware compression of colour render targets (COS_DK_COMPRESSION)
+//   dk_compression = 0         hardware compression of colour render targets (COS_DK_COMPRESSION), on by default
+//                              since 720p60 step 8
 // ---------------------------------------------------------------------------------------------
 
 enum class GpuTiming : std::uint8_t {

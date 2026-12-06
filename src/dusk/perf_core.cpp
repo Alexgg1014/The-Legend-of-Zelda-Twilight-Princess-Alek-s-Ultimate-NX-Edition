@@ -133,7 +133,7 @@ LabOptions parse_lab_options(std::string_view text) {
         // permission; no key, no environment variable: Aurora's default applies), and the input -> present
         // probe's 30 s log line (on by default; observability only).
         // V1-rc16: dk_zcull (the queue's zcull, COS_DK_ZCULL) and dk_compression (hardware compression of colour
-        // render targets, COS_DK_COMPRESSION), both off by default, for A/B on the console (ideas from Chansey's
+        // render targets, COS_DK_COMPRESSION; on by default since 720p60 step 8), for A/B on the console (ideas from Chansey's
         // sa2-nx review; our own switches, lib/deko).
         if (key == "dk_cached_upload" || key == "dk_skip_present_clear" || key == "dk_zcull" ||
             key == "dk_compression" || key == "latency_probe") {

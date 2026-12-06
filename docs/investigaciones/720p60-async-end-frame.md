@@ -424,3 +424,128 @@ the senses' odour (dKyw_Odour_Draw) and the water pillar (d_k_wpillar). Other re
 BG opaque phase ~3 ms, conversions ~1.7 ms (9 a frame), the offscreen pass ~1.1-1.6 ms, present ~1.2 ms, the sky's
 translucent list 0.7-1.1 ms. Next: which of the indirect-screen packets runs in Kakariko and South Faron, and why
 ~40 draws cost 4-5 ms.
+
+## Step 8: the indirect-screen phase is the mist; first A/B, colour compression (2026-12-06)
+
+What the phase draws in Kakariko and South Faron: the indirect-screen list (drawlist OpaListP0) holds only weather
+packets -- the sun's lens flare when not in the sky, the cloud packet, the senses' odour -- and the water pillar.
+The odour has its own GX_DEBUG_GROUP and did not show; the ~41 draws a frame match the cloud packet's loop:
+drawCloudShadow (d_kankyo_rain.cpp), the "moya" mist, one camera-facing quad per CLOUD_EFF (mCount), alpha-blended
+(SRCALPHA/INVSRCALPHA, or additive for some moya modes), Z test and write off, alpha compare > 0, fogged. With no
+depth test every texel of every quad is shaded and blended: 40 large, often near-screen-sized quads at 1280x720 are
+tens of megapixels a frame of read-modify-write, consistent with 4-5 ms at 460 MHz (fill and bandwidth bound).
+
+Levers, cheapest first:
+1. Hardware colour compression of render targets: Aurora already has it (dk_objects.cpp, DkImageFlags_HwCompression,
+   COS_DK_COMPRESSION, perf-lab `dk_compression = 1`), off by default and never measured. It cuts the bandwidth of
+   blending everywhere, without changing the image. A/B with build 720p60-11 unchanged:
+   measurements/perf-lab-step8-compression/perf-lab.ini (the step 7c ini plus dk_compression = 1).
+2. If not enough: draw the mist into a half-resolution target and composite it once. The quads have no depth test, so
+   they are a pure 2D overlay: premultiplied colour plus transmittance in one buffer composes them exactly, up to the
+   resolution of the soft mist texture.
+
+### Step 8 result: colour compression A/B (build 720p60-11, 2026-12-06)
+
+Tours in measurements/perf-lab-step8-compression (logs dusklight-20261206-203906, -210552):
+- 194905: no compression, the user's cap set to 90 (vsync on). 195821: cancelled (menu). Also a Quality preset,
+  interpolation off tour at 30 FPS (log 203906).
+- 201315: compression on, but the console was at 1020 / 307 / 1331 MHz (the Horizon OC profile was not applied;
+  the session started at 1581 / 460 / 2133): not comparable, discarded.
+- 202140: compression on, 1785 / 460 / 1600, cap 60 -- the A/B against tour 184319 (step 7c, same build and ini).
+
+Compression on vs off (cap 60, 1785 / 460 / 1600):
+
+| Zone | FPS off -> on | 1% low | GPU ms off -> on |
+|---|---|---|---|
+| Outside Castle Town - West | 58.39 -> 58.93 | 43.6 -> 44.8 | 14.71 -> 11.46 |
+| Ordon Village | 57.63 -> 58.36 | 45.8 -> 48.2 | 12.98 -> 10.86 |
+| Link's House | 58.17 -> 59.72 | 49.5 -> 53.8 | 14.05 -> 11.95 |
+| Hyrule Field | 55.03 -> 56.86 | 32.9 -> 35.5 | 14.45 -> 11.19 |
+| Castle Town | 59.03 -> 59.94 | 47.8 -> 55.0 | 13.14 -> 10.90 |
+| South Faron Woods | 53.37 -> 57.87 | 37.6 -> 46.1 | 16.46 -> 14.55 |
+| Kakariko Village | 50.48 -> 55.89 | 32.9 -> 40.6 | 17.45 -> 15.44 |
+| Zora's Domain | 56.87 -> 58.76 | 39.5 -> 45.8 | 13.19 -> 10.96 |
+| Lake Hylia | 58.78 -> 59.85 | 49.1 -> 53.0 | 12.93 -> 10.82 |
+| Forest Temple | 59.71 -> 60.00 | 53.6 -> 59.9 | 11.65 -> 9.68 |
+
+Every zone gains; the GPU loses 2-3.3 ms a frame. By phase: conversions 1.7 -> 0.8 ms, the BG / dark-BG opaque
+phase -0.3 to -0.4 ms, the rest spread. The mist (drawIndScreen) does not move (Kakariko 5.28 -> 5.38, South Faron
+3.79 -> 3.98): it is not bandwidth-bound, so its cost is shading or texture fill; the half-resolution plan stays the
+lever for it. Image glitches: to be confirmed by the user before compression becomes the default.
+
+Aside, the user's cap-90 tour (no compression, vsync on): 60.0 FPS in 7 zones, Hyrule Field 59.9, South Faron 59.0,
+Kakariko 55.7 (vs 50.5 at cap 60), paced by staging back-pressure (10 ms a frame of staging wait) instead of the
+frame limiter, with more judder in Hyrule Field (14.5 % vs 6.9 %) and Zora's Domain. The cap-60 limiter loses frames
+the vsync could have shown; worth its own step on the pacing front.
+
+Decision (build 720p60-12): no image glitch seen by the user over the compressed tour, so colour compression is the
+default: extern/aurora/lib/deko/dk_objects.cpp g_compression = true and env_flag("COS_DK_COMPRESSION", true);
+perf-lab `dk_compression = 0` turns it off. perf_core.{hpp,cpp} comments and platforms/switch/perf-lab.example.ini
+updated (the example also still called cached staging off; it is on since step 5).
+
+The discarded tour 201315 is the console's stock clocks, 1020 / 307 / 1331 MHz (every Switch model; players who do
+not overclock), with compression on, Custom preset, cap 60 -- a first reference for them (not a target of this
+work, which stays 1785 / 460 / 1600):
+
+| Zone | FPS | 1% low | GPU ms |
+|---|---|---|---|
+| Outside Castle Town - West | 48.07 | 24.9 | 16.55 |
+| Ordon Village | 46.82 | 31.7 | 14.86 |
+| Link's House | 48.84 | 31.9 | 17.06 |
+| Hyrule Field | 42.15 | 22.4 | 15.82 |
+| Castle Town | 53.00 | 34.8 | 15.30 |
+| South Faron Woods | 42.84 | 19.1 | 21.16 |
+| Kakariko Village | 45.19 | 28.7 | 21.76 |
+| Zora's Domain | 44.58 | 26.2 | 15.34 |
+| Lake Hylia | 53.08 | 35.5 | 15.19 |
+| Forest Temple | 54.69 | 38.7 | 13.70 |
+
+## Step 8 confirmation: build 720p60-12 on the console (2026-12-06)
+
+Measurements in measurements/perf-lab-step8-compression-default (no dk_compression key in perf-lab.ini; the log
+says "colour render targets with hardware compression (COS_DK_COMPRESSION=1)", so the new default is in effect).
+
+Tour 214543 at 1785 / 460 / 1600, Custom, cap 60, handheld, against the compressed tour 202140 of 720p60-11:
+
+| Zone | FPS 11 -> 12 | 1% low | GPU ms |
+|---|---|---|---|
+| Outside Castle Town - West | 58.93 -> 58.42 | 44.8 -> 43.2 | 11.46 -> 11.47 |
+| Ordon Village | 58.36 -> 58.58 | 48.2 -> 47.8 | 10.86 -> 10.23 |
+| Link's House | 59.72 -> 59.72 | 53.8 -> 53.7 | 11.95 -> 11.96 |
+| Hyrule Field | 56.86 -> 56.69 | 35.5 -> 36.0 | 11.19 -> 11.21 |
+| Castle Town | 59.94 -> 59.93 | 55.0 -> 54.3 | 10.90 -> 10.77 |
+| South Faron Woods | 57.87 -> 58.19 | 46.1 -> 47.1 | 14.55 -> 14.44 |
+| Kakariko Village | 55.89 -> 56.11 | 40.6 -> 41.1 | 15.44 -> 15.34 |
+| Zora's Domain | 58.76 -> 58.47 | 45.8 -> 45.2 | 10.96 -> 10.98 |
+| Lake Hylia | 59.85 -> 59.82 | 53.0 -> 53.6 | 10.82 -> 10.80 |
+| Forest Temple | 60.00 -> 60.00 | 59.9 -> 59.9 | 9.68 -> 9.57 |
+
+Same within noise: the default reproduces the A/B. The 60 s bench (Outside Castle Town - West) gives 58.48 FPS,
+1% low 44.0. The mist is still the largest phase where it draws: Kakariko 5.28 ms, South Faron 3.84 ms.
+
+Tour 213554 at stock clocks 1020 / 307 / 1331 (second reference for players without overclock). It matches 201315
+in every zone except South Faron (42.84 -> 53.49) and Kakariko (45.19 -> 58.26), and the reason is not the build:
+in 213554 those two zones have no drawIndScreen group at all, the mist did not draw. GPU there 21.16 -> 15.18 and
+21.76 -> 14.19 ms; Execute 6.8 -> 3.7 and 8.0 -> 3.4 ms (its drain waits on the GPU). The mist depends on the game's
+weather and time of day (dKyw_wether_proc: Faron, the fishing pond and Hyrule Field by daytime and dice weather),
+which the tour does not pin, so a zone with the mist and the same zone without it are not comparable; read the
+gpu_groups list before comparing mist zones. At stock the mist costs ~7 ms of GPU and ~13 FPS in Kakariko, which
+confirms it as the next target. Without it, the stock limit is the CPU: tick frames of 12-14 ms of own time at
+1020 MHz (South Faron, Kakariko), and Hyrule Field 41.9, Zora's Domain 43.7, Ordon 45.6 with the GPU at 15 ms.
+
+| Zone (stock, 213554) | FPS | 1% low | GPU ms | mist drawn |
+|---|---|---|---|---|
+| Outside Castle Town - West | 47.99 | 25.5 | 17.92 | - |
+| Ordon Village | 45.61 | 30.7 | 15.20 | - |
+| Link's House | 48.77 | 31.9 | 17.07 | - |
+| Hyrule Field | 41.87 | 21.3 | 15.84 | - |
+| Castle Town | 52.91 | 34.4 | 15.25 | - |
+| South Faron Woods | 53.49 | 36.8 | 15.18 | no |
+| Kakariko Village | 58.26 | 41.2 | 14.19 | no |
+| Zora's Domain | 43.65 | 25.4 | 15.39 | - |
+| Lake Hylia | 51.97 | 32.8 | 15.24 | - |
+| Forest Temple | 54.35 | 38.0 | 13.70 | - |
+
+The session log dusklight-20261206-213641.log does not match the tours (its heartbeats stay on stage D_MN10 at
+1581/460/2133 then 1224 MHz, docked from t=1000 s); the tour JSONs carry their own per-zone clocks and are the
+reference here.
