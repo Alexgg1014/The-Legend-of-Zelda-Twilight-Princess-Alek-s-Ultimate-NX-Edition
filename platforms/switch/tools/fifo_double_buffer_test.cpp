@@ -10,6 +10,9 @@
 // Under ThreadSanitizer (test-fifo-double-buffer.sh) any access without a happens-before is reported, so this checks the
 // ordering contract as well as the stream: a job runs after every command written before it and before any written
 // after it, a drain also waits for the jobs, and the game thread is never more than one frame ahead of the worker.
+// 720p60 step 10: with aurora_gx_set_frame_slack(2) a hand-over waits only for the previous frame's begin, so the game
+// thread may be two frames ahead (two retired buffers); the slack is set per frame (always, alternating as Dusklight
+// does for interpolated frames, at random), never further ahead than that, and a drain still catches up on everything.
 #include "gx/command_processor.hpp"
 #include "thread.hpp"
 #include "gx/fifo.hpp"
@@ -102,6 +105,11 @@ static int failures = 0;
         }                                                                          \
     } while (0)
 
+// 720p60 step 10: the slack of each hand-over. 0 = always 1, 1 = always 2, 2 = every other frame (Dusklight: 2 after
+// an interpolated frame), 3 = at random.
+static uint32_t g_slackMode = 0;
+static uint64_t g_aheadByTwo = 0;  // hand-overs that returned with the previous frame not begun... never; with this
+                                   // frame not begun yet: counted, so the test sees the slack being used
 static uint32_t g_nextSeq = 0;
 static uint32_t g_frameEndSeq = 0;  // the sequence number after the last frame's last command
 static uint64_t g_framesStarted = 0;  // frames the game thread began (either path), for the slack check
@@ -175,6 +183,11 @@ static void run_frame(std::mt19937& rng, bool bigFrame) {
         }
     }
     if (beginJob != 0 && rng() % 5 != 0) {
+        const uint32_t slack = g_slackMode == 0   ? 1
+                               : g_slackMode == 1 ? 2
+                               : g_slackMode == 2 ? (frameNumber % 2 == 0 ? 2 : 1)
+                                                  : 1 + rng() % 2;
+        aurora_gx_set_frame_slack(slack);
         const uint32_t at = g_nextSeq;
         fifo::hand_over_frame(beginJob, [at] {
             if (g_nextExpected.load(std::memory_order_relaxed) != at) {
@@ -184,9 +197,16 @@ static void run_frame(std::mt19937& rng, bool bigFrame) {
             gfx_end();
         });
         g_frameEndSeq = at;
-        // One frame of slack: this frame was begun before hand_over_frame returned.
-        CHECK(g_begun.load() >= frameNumber);
+        // One frame of slack: this frame was begun before hand_over_frame returned. Two: the previous one was.
+        const uint64_t begun = g_begun.load();
+        CHECK(begun + 1 >= frameNumber);
+        if (slack == 1) {
+            CHECK(begun >= frameNumber);
+        } else if (begun < frameNumber) {
+            ++g_aheadByTwo;
+        }
         CHECK(fifo::get_buffer_size() == 0);
+        aurora_gx_set_frame_slack(1);
         return;
     }
     fifo::drain(fifo::DrainSite::EndFrame);
@@ -250,6 +270,28 @@ static void test_slow_worker() {
     g_slowWorker.store(false);
 }
 
+// 720p60 step 10: two frames of slack -- always, every other frame, at random; with a slow worker so the game thread
+// does get two frames ahead; and the mode switched between frames with a random slack.
+static void test_two_frames_of_slack() {
+    CHECK(aurora_gx_get_frame_slack() == 1);  // the default
+    aurora_gx_set_frame_slack(0);
+    CHECK(aurora_gx_get_frame_slack() == 1);
+    aurora_gx_set_frame_slack(9);
+    CHECK(aurora_gx_get_frame_slack() == 2);
+    aurora_gx_set_frame_slack(1);
+    for (uint32_t m = 1; m <= 3; ++m) {
+        g_slackMode = m;
+        test_frames(2, 400, 10 + m);
+        g_slowWorker.store(true);
+        test_frames(2, 300, 20 + m);
+        g_slowWorker.store(false);
+    }
+    g_slackMode = 3;
+    test_mode_switched_between_frames();
+    g_slackMode = 0;
+    CHECK(g_aheadByTwo > 0);  // the slack was used: some hand-overs returned before their frame began
+}
+
 static void test_stats(uint32_t mode, uint64_t expectedJobs) {
     AuroraFifoStats before{};
     aurora_gx_fifo_stats(&before);
@@ -289,9 +331,11 @@ static void test_shutdown_ends_handed_over_frame() {
     aurora_gx_set_end_frame_mode(2);
     g_slowWorker.store(true);
     std::mt19937 rng{7};
+    g_slackMode = 1;  // 720p60 step 10: two frames with the worker at shutdown
     for (int f = 0; f < 20; ++f) {
         run_frame(rng, false);
     }
+    g_slackMode = 0;
     g_slowWorker.store(false);
     fifo::shutdown();
     CHECK(g_begun.load() == g_ended.load());
@@ -308,6 +352,7 @@ int main() {
     test_frames(2, 400, 4);  // async
     test_mode_switched_between_frames();
     test_slow_worker();
+    test_two_frames_of_slack();
     test_stats(1, 0);
     test_stats(2, 20);  // a begin and an end job per frame
     test_shutdown_ends_handed_over_frame();

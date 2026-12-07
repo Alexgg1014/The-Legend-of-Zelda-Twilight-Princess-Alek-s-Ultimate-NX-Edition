@@ -1862,6 +1862,11 @@ std::string status_text() {
     return g_status;
 }
 
+// 720p60 step 10b: inside a measurement window (benchmark or tour zone).
+bool measuring() {
+    return g_run.phase == Phase::Measuring || g_run.phase == Phase::TourMeasuring;
+}
+
 // What every run needs, measuring or not.
 static bool can_start_common(std::string& whyNot) {
     if (active()) {

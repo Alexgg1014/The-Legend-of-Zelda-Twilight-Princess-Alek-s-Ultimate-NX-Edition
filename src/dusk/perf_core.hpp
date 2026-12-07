@@ -163,6 +163,11 @@ struct LabOptions {
     // 720p60 step 9: tour_matrix_zones = heavy | all -- which zones the tour matrix measures once per value: the heavy
     // ones (as since V1-rc9) or every zone (the mist is in South Faron Woods and Kakariko, medium zones).
     bool tourMatrixAll = false;
+    // 720p60 step 10: end_frame_slack = 1 | 2 | interp -- how far the game thread may run ahead of the FIFO worker at an
+    // async end of frame (aurora_gx_set_frame_slack, set per frame by m_Do_main.cpp): 1 frame (as since step 2), 2,
+    // or 2 only at the end of a frame that exists only because of interpolation (the next one runs a simulation tick,
+    // whose GXDrawDone catches the worker up). interp by default; can change while the game runs.
+    unsigned endFrameSlack = 3;  // 1, 2, or 3 = interp
     std::string unknown;        // keys or values not understood, for the log
 };
 

@@ -37,6 +37,8 @@ private:
     uint32_t mPipelineBatchCreatedBase = 0;
     uint32_t mLastQueuedPipelines = 0;
     bool mPipelineProgressActive = false;
+    // aleks2 (720p60 step 10b): since when nothing in the overlay is open (zero: something is). See update().
+    clock::time_point mIdleSince{};
 };
 
 }  // namespace dusk::ui

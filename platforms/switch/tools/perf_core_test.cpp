@@ -167,6 +167,14 @@ static void test_options() {
     CHECK(!parse_lab_options("").tourMatrixAll && parse_lab_options("tour_matrix_zones = all\n").tourMatrixAll &&
           !parse_lab_options("tour_matrix_zones = heavy\n").tourMatrixAll);
     CHECK(describe(parse_lab_options("tour_matrix_zones=all\n")).find("tour_matrix_zones=all") != std::string::npos);
+    // 720p60 step 10: end_frame_slack 1 | 2 | interp (3), interp by default, others refused
+    CHECK(parse_lab_options("").endFrameSlack == 3 && parse_lab_options("end_frame_slack = 1\n").endFrameSlack == 1 &&
+          parse_lab_options("end_frame_slack = 2\n").endFrameSlack == 2 &&
+          parse_lab_options("end_frame_slack = interp\n").endFrameSlack == 3);
+    CHECK(parse_lab_options("end_frame_slack = 3\n").endFrameSlack == 3 &&
+          !parse_lab_options("end_frame_slack = 3\n").unknown.empty());
+    CHECK(describe(parse_lab_options("")).find("end_frame_slack=interp") != std::string::npos);
+    CHECK(describe(parse_lab_options("end_frame_slack=1\n")).find("end_frame_slack=1") != std::string::npos);
     // FIFO-opt fast paths
     CHECK(parse_lab_options("").fifoFast == 31);  // 720p60 step 5: all by default
     CHECK(parse_lab_options("fifo_fast=all\n").fifoFast == 31);

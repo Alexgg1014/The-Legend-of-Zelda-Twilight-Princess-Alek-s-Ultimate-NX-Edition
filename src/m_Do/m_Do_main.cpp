@@ -64,6 +64,8 @@
 #include "dusk/benchmark.hpp"
 #include "dusk/director.hpp"
 #include "dusk/frame_kind_waits.hpp"  // aleks2 (720p60 step 0)
+#include "dusk/frame_telemetry.hpp"   // aleks2 (720p60 step 10): lab().endFrameSlack
+#include <aurora/tuning.h>            // aleks2 (720p60 step 10): aurora_gx_set_frame_slack
 #endif
 #ifdef __SWITCH__
 extern "C" void aleks2_exit_trace(const char* line);  // platforms/switch/source/switch_startup.cpp
@@ -355,6 +357,14 @@ void main01(void) {
 #ifdef __SWITCH__
         dusk::frame_kind_waits::frame_kind_known(
             dusk::frame_kind_waits::kind_of(timing.interpolating, timing.numSimTicks));  // aleks2 (720p60 step 3)
+        {
+            // aleks2 (720p60 step 10): two frames of slack at the end of an interpolated-only frame (perf-lab
+            // end_frame_slack, interp by default): the next frame runs a simulation tick, whose GXDrawDone catches the
+            // FIFO worker up, so the light frame need not wait for the worker to finish the heavy one before it.
+            const unsigned slack = dusk::frame_telemetry::lab().endFrameSlack;
+            const bool interpOnly = timing.interpolating && timing.numSimTicks == 0;
+            aurora_gx_set_frame_slack(slack == 2 || (slack == 3 && interpOnly) ? 2u : 1u);
+        }
 #endif
         if (timing.separatePresentation) {
             if (timing.numSimTicks > 0) {

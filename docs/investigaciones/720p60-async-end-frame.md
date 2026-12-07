@@ -608,3 +608,104 @@ resolution is the default: g_duskMistScale = 4 (d_kankyo_rain.cpp; normal player
 LabOptions::mistScale = 4 (perf_core.hpp); `mist_scale = 1` in perf-lab.ini draws it as before. What the visual check
 did not cover: South Faron's mist (absent during the tour) and the additive mist modes (3, 4, 6, 10, 11); to watch
 when they show up in play.
+
+## Step 10: two frames of slack after an interpolated frame (build 720p60-15, 2026-12-07)
+
+The CPU-bound zones (tour 102254, 720p60-13, mist_scale 1 rows): Hyrule Field 56.6 FPS, Zora's Domain 58.8. On
+average every stage fits the budget: per frame the FIFO worker translates 8.3 / 7.7 ms and runs 3.5 / 3.7 ms of jobs,
+the game thread's own work is 12.4 / 13.0 ms on a tick frame and 6.9 / 7.7 ms on an interpolated one (two frames:
+19.3 / 20.7 ms of 33.3), the GPU 11.2 / 10.8 ms. What is lost is coupling: the interpolated frame waits 7.3 / 6.0 ms
+at its end (hand_over_frame: the worker must have begun it, so finished the tick frame before), and 286 / 293 of the
+interpolated frames go over 16.7 ms. As in step 1, slack lets a light frame pay for a heavy one: one frame of it
+(step 2) is not enough when the heavy frame's translation runs past the light frame's own work.
+
+What changed:
+- extern/aurora/lib/gx/fifo.cpp: up to two retired stream buffers (oldest first) and up to two spares;
+  process_to reads the oldest one the worker is not past; reclaim_retired frees the ones it is past;
+  hand_over_frame with a slack of 2 waits only for the previous frame's begin job and for the worker to be past the
+  frame before it (the previous frame's commands may still be in their retired buffer). drain() still waits for
+  everything. `aurora_gx_set_frame_slack(1 | 2)` (tuning.h), read once per hand-over; 1 by default.
+- src/m_Do/m_Do_main.cpp: once the frame's kind is known, slack 2 for an interpolated-only frame, 1 otherwise
+  (perf-lab `end_frame_slack = 1 | 2 | interp`, interp by default, runtime key; perf_core.{hpp,cpp},
+  frame_telemetry.cpp). Why only there: the next frame runs a simulation tick, and its GXDrawDone (JFWDisplay::endFrame)
+  waits for the worker to translate everything, so the game thread is two frames ahead only during that tick frame's
+  simulation and drawing. What the worker may then still read from game memory lazily (GXSetArray vertex arrays,
+  texture data, by pointer; display lists are copied into the stream) is the interpolated frame's and the tick frame
+  before it's; data the game double-buffers per simulation tick is written into the other buffer during the new tick.
+  Data rewritten in place every tick could show the next tick's state in the frames still being translated: the risk
+  existed with one frame of slack (step 2, no defect seen since) and now covers one more frame. The visual check is
+  the console run.
+- Latency: when the worker is behind, the present of an interpolated frame can come one frame later than before;
+  the latency probe (30 s summary in the log) shows it.
+- Host test (test-fifo-double-buffer.sh, ThreadSanitizer, the real fifo.cpp): slack 2 always, every other frame (as
+  Dusklight sets it), at random, with a slow worker, with the end-frame mode switched between frames, and at shutdown:
+  14.0 M commands, 5490 frames, every command once and in order, every one inside a begun frame, no race reported,
+  and the slack used (hand-overs returning before their frame began). perf_core_test: end_frame_slack.
+
+Console run, one tour instead of an A/B matrix (the user asked for fewer runs): build 720p60-15 with the defaults
+(end_frame_slack interp, mist_scale 4), compared with the 720p60-13 tour's mist_scale=4 rows (same code otherwise).
+`end_frame_slack = 1` in perf-lab.ini goes back to one frame of slack.
+
+Note (2026-12-07): the first run meant for step 10 ran build 720p60-13 with the step 9 perf-lab.ini (the console's
+files had not been replaced; log dusklight-20261207-123421.log, tour 113457, kept in perf-lab-step9-mist-half). It
+replicates step 9: Kakariko 56.80 -> 58.43 -> 59.74 FPS at mist_scale 1 / 2 / 4 (GPU 15.14 -> 13.11 -> 10.90 ms),
+the other zones within 0.3 FPS of tour 102254 (Hyrule Field 56.63 / 56.36 / 56.41, Zora's Domain 58.75 / 58.80 /
+58.72): the run-to-run noise for the step 10 comparison. South Faron's mist did not draw this time either.
+
+### Step 10 result (build 720p60-15, 2026-12-07): no gain, and why
+
+Tour 121357 (log dusklight-20261207-130425.log, perf-lab-step10-frame-slack) against tour 102254's mist_scale=4 rows:
+no zone gained (Hyrule Field 56.47, Zora's Domain 58.77, within the noise measured by tour 113457), and the 1 % lows
+were worse in some zones (Outside Castle Town 44 -> 38, Castle Town 56 -> 48, Link's House 54 -> 44.6; Ordon's
+interpolated frames over 16.7 ms 43 -> 379). The interpolated frames' end-of-frame wait stayed near 7 ms.
+
+The cause: the report's `worker_jobs_total` is 1.00 per frame in every tour from 720p60-5 to 720p60-15, i.e. only the
+begin-of-frame job ever ran on the worker. The end of frame runs asynchronously only when `can_end_frame_async()`,
+which is `!rmlui::is_showing()`, and the RmlUi Overlay document (FPS counter, toasts, pipeline progress, benchmark
+status) is pushed visible at start-up (m_Do_main.cpp) and never hidden. So every frame ended synchronously, on every
+build, for every player: the frame slack of step 10 could not act, and the gains of steps 2b and 6 came only from
+moving the begin-of-frame job onto the worker (correction to the step 2 and step 6 sections: the asynchronous end of
+frame itself was never exercised on the console).
+
+## Step 10b: hide the overlay document when it shows nothing (build 720p60-16, 2026-12-07)
+
+- src/dusk/ui/overlay.cpp: at the end of `update()`, the overlay checks whether anything in it is open (FPS counter,
+  pipeline progress, benchmark status, speedrun timer, mods display, controller warning, menu notification, current
+  or queued toasts). If so, the document is shown; once nothing has been open for 1 s, `mDocument->Hide()`, so
+  `rmlui::is_showing()` turns false and the asynchronous end of frame runs. The benchmark status line is hidden while
+  a benchmark or tour is measuring (`dusk::benchmark::measuring()`), otherwise it would keep the overlay up for the
+  whole tour.
+- Consequence: with the FPS counter (or any other overlay element) on, frames still end synchronously; the tour must
+  be run with it off. Removing that limit (drawing the overlay without forcing a synchronous end) is a later step.
+- Host tests: perf-core, perf-tour, benchmark-report, interp-probe, fifo-double-buffer (TSan, 14.0 M commands,
+  5490 frames) pass.
+
+Console run: one extended tour, FPS counter off, defaults (end_frame_slack interp, mist_scale 4), compared with tour
+121357. The sign that it works: `worker_jobs_total` about 2 per frame. This is also the first console check of the
+asynchronous end and of two frames of slack: watch for visual defects (objects one tick ahead, flicker).
+
+### Step 10b result (build 720p60-16, 2026-12-07)
+
+Tour 123802 (log dusklight-20261207-133619.log, perf-lab-step10b-overlay-hide), FPS counter off, defaults, against
+tour 121357 (720p60-15). `worker_jobs_total` is 1.97 per frame in every zone (1.00 before) and
+`frames_with_ui_visible` is 0: the asynchronous end of frame runs on the console for the first time, with step 10's
+slack.
+
+| Zone | FPS | 1 % low | p99 ms | GPU ms |
+|---|---|---|---|---|
+| Outside Castle Town - West | 57.86 -> 59.46 | 38.4 -> 46.1 | 23.6 -> 20.8 | 11.6 -> 12.1 |
+| Ordon Village | 59.34 -> 59.45 | 50.9 -> 51.4 | 18.9 -> 18.5 | 10.7 -> 10.1 |
+| Link's House | 59.60 -> 59.88 | 44.6 -> 55.0 | 18.2 -> 17.6 | 12.0 -> 11.6 |
+| Hyrule Field | 56.47 -> 58.64 | 34.7 -> 40.4 | 28.0 -> 23.3 | 11.4 -> 10.9 |
+| Castle Town | 59.54 -> 60.00 | 48.0 -> 59.9 | 20.1 -> 16.7 | 10.9 -> 10.5 |
+| South Faron Woods | 59.99 -> 59.97 | 58.8 -> 57.6 | 16.7 -> 17.0 | 10.5 -> 10.7 |
+| Kakariko Village | 59.67 -> 60.00 | 51.4 -> 59.9 | 18.3 -> 16.7 | 10.9 -> 9.6 |
+| Zora's Domain | 58.77 -> 59.25 | 45.0 -> 44.7 | 21.4 -> 20.3 | 10.8 -> 10.7 |
+| Lake Hylia | 59.80 -> 59.97 | 52.2 -> 57.3 | 18.2 -> 16.7 | 10.9 -> 10.4 |
+| Forest Temple | 59.99 -> 60.00 | 59.5 -> 59.9 | 16.7 -> 16.7 | 9.6 -> 9.3 |
+
+Every zone but South Faron (noise) gains; Hyrule Field +2.2 FPS, the 1 % lows up to +12. Hyrule Field (58.6) and
+Zora's Domain (59.3) remain under 60.
+
+Cost: input latency (first controller read -> present, 30 s summaries in the log) goes from about 8.5 ms mean
+(p95 9-15) to 9-17 ms mean (p95 10-25), the expected extra frame in flight. Visual check: the user's report.

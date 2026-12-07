@@ -73,6 +73,9 @@ bool saves_blocked();
 
 // One line for the on-screen status; empty when nothing is running.
 std::string status_text();
+// 720p60 step 10b: inside a measurement window (a benchmark's, or a tour zone's). The overlay hides its status line
+// then, so that nothing of the overlay is showing and the frames end as a player's do.
+bool measuring();
 
 // The summary of the last finished run, empty before the first.
 const std::string& last_summary();

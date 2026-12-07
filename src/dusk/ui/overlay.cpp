@@ -340,7 +340,9 @@ void Overlay::update() {
         if (text.empty()) {
             text = dusk::director::check_status_text();  // V1-rc12
         }
-        if (text.empty() || getSettings().game.recordingMode) {  // V1: not in Recording Mode
+        // 720p60 step 10b: not during a measurement window, so the run measures the game as a player has it (with no
+        // overlay showing, the frame ends asynchronously; see the end of update()).
+        if (text.empty() || getSettings().game.recordingMode || dusk::benchmark::measuring()) {
             bench->RemoveAttribute("open");
         } else {
             bench->SetAttribute("open", "");
@@ -503,6 +505,30 @@ void Overlay::update() {
             mCurrentToast->SetAttribute("open", "");
             mCurrentToast->SetPseudoClass("opened", true);
         }
+    }
+
+    // aleks2 (720p60 step 10b): the overlay document is shown from start-up, so Aurora saw an RmlUi document showing
+    // on every frame (rmlui::is_showing) and ended every frame synchronously (aurora.cpp can_end_frame_async): the
+    // asynchronous end of frame of 720p60 steps 2-6 never ran, in play or in a tour (one FIFO job a frame, the begin,
+    // in every tour since 720p60-5). With nothing open the document is hidden, after 1 s so that a fade-out (0.5 s at
+    // most in overlay.rcss) finishes; it is shown again as soon as anything opens. update() runs for hidden passive
+    // documents too (ui.cpp update_documents).
+    const auto isOpen = [](const Rml::Element* element) {
+        return element != nullptr && element->HasAttribute("open");
+    };
+    const bool anythingOpen = isOpen(mFpsCounter) || isOpen(mPipelineProgress) ||
+                              isOpen(mDocument->GetElementById("bench-status")) || isOpen(mSpeedrunTimer) ||
+                              isOpen(mModsDisplay) || mControllerWarning != nullptr || mMenuNotification != nullptr ||
+                              mCurrentToast != nullptr || !toasts.empty();
+    if (anythingOpen) {
+        mIdleSince = {};
+        if (!mDocument->IsVisible()) {
+            mDocument->Show(Rml::ModalFlag::None, Rml::FocusFlag::None, Rml::ScrollFlag::None);
+        }
+    } else if (mIdleSince == clock::time_point{}) {
+        mIdleSince = clock::now();
+    } else if (mDocument->IsVisible() && clock::now() - mIdleSince >= std::chrono::seconds(1)) {
+        mDocument->Hide();
     }
 }
 

@@ -180,7 +180,7 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
     static constexpr std::string_view kRuntime[] = {
         "hud_fast", "minimap_pan", "swap_interval", "fifo_fast", "warmup_fade_boost", "arg_shield",
         "hud_cull_alpha0", "hook_fast", "vsync_relaxed", "mallinfo_guard", "audio_core", "gpu_level",
-        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict", "end_frame_mode", "mist_scale"};
+        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict", "end_frame_mode", "mist_scale", "end_frame_slack"};
     bool runtime = false;
     for (const auto k : kRuntime) {
         runtime = runtime || k == key;
@@ -226,6 +226,8 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
     } else if (key == "end_frame_mode") {
         g_lab.endFrameMode = parsed.endFrameMode;  // 720p60 step 1
         apply_fast_paths();
+    } else if (key == "end_frame_slack") {
+        g_lab.endFrameSlack = parsed.endFrameSlack;  // 720p60 step 10: m_Do_main.cpp reads it every frame
     } else if (key == "mist_scale") {
         g_lab.mistScale = parsed.mistScale;  // 720p60 step 9: drawCloudShadow reads it on its next frame
         g_duskMistScale = static_cast<int>(g_lab.mistScale);
