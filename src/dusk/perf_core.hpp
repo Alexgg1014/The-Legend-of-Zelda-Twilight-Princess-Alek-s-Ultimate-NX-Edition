@@ -168,6 +168,10 @@ struct LabOptions {
     // or 2 only at the end of a frame that exists only because of interpolation (the next one runs a simulation tick,
     // whose GXDrawDone catches the worker up). interp by default; can change while the game runs.
     unsigned endFrameSlack = 3;  // 1, 2, or 3 = interp
+    // 720p60 step 11: frame_limiter = grid | relative -- the cap's limiter in the main loop (m_Do_main.cpp): on a fixed
+    // grid, a late frame made up by the next one, at most one period of debt (dusk/frame_pacing.hpp), or as before
+    // (each frame at least 1/cap after the previous sleep). grid by default; can change while the game runs.
+    bool frameLimiterGrid = true;
     std::string unknown;        // keys or values not understood, for the log
 };
 

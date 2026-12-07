@@ -709,3 +709,55 @@ Zora's Domain (59.3) remain under 60.
 
 Cost: input latency (first controller read -> present, 30 s summaries in the log) goes from about 8.5 ms mean
 (p95 9-15) to 9-17 ms mean (p95 10-25), the expected extra frame in flight. Visual check: the user's report.
+
+## Step 11: the cap-60 limiter on a fixed grid (build 720p60-17, 2026-12-07)
+
+Why not the FIFO worker's per-draw cost (the next item on the list): tour 123802 shows the worker is no longer what
+limits. Hyrule Field: worker busy 8.2 ms + jobs 3.5 ms per frame; the game thread waits for it 1.1 ms on a tick frame
+and 0.2 ms on an interpolated frame. The game thread's own work is 15.3 ms on a tick frame (frame 16.5 ms, 272 of 900
+over 16.7 ms) and 8.9 ms on an interpolated one: 25.4 ms of work for two periods of 33.3 ms. The spare time is lost to
+the limiter: Limiter::Sleep (src/dusk/time.h) makes each frame last 1/cap from the end of the previous sleep, so a
+tick frame that ends late is never made up by the short interpolated frame after it, and costs an image. The worker's
+per-draw cost stays a "fewer resources" item (CPU time, battery).
+
+- src/dusk/frame_pacing.hpp (new): `grid_step(mark, now, period)`: the next frame is due one period after the
+  previous due time; a late frame sleeps 0 and keeps the grid, so the next one sleeps less; more than one period
+  behind (a load, a hitch) or the first frame, the grid restarts at now (no burst of frames to catch up). One frame
+  per period on average, never faster than the cap.
+- src/dusk/time.h: Limiter::SleepOnGrid / ResetGrid beside Sleep (JFWDisplay's use of Sleep unchanged).
+- src/m_Do/m_Do_main.cpp (Switch): the capped main loop calls SleepOnGrid by default; uncapped resets the grid.
+  perf-lab `frame_limiter = grid | relative` (grid by default, runtime key; perf_core.{hpp,cpp}, frame_telemetry.cpp,
+  perf-lab.example.ini). Other platforms unchanged.
+- Presents stay on vsync (swap interval 1 while interpolating): when the game thread finishes two frames inside one
+  period, the second waits in the frame-slot / present queue, which is the back-pressure.
+- What to watch: the interpolation computes its blend from the time a frame starts; a frame started early (catching
+  up) is displayed at its vsync, so a small judder is possible (the report's judder_pct and the eye); input latency.
+- Host test: perf_core_test (frame_limiter key; grid_step: on time, late then made up, 18 + 9 ms frames for 1000
+  frames at one per period, restart when more than one period behind, never faster than the cap, no cap).
+
+Console run: one extended tour, FPS counter off, defaults, compared with tour 123802 (720p60-16).
+
+### Step 11 result (build 720p60-17, 2026-12-07): 60 FPS in every zone
+
+Tour 132053 (log dusklight-20261207-142026.log, perf-lab-step11-frame-limiter; log: frame_limiter=grid), FPS counter
+off, against tour 123802 (720p60-16).
+
+| Zone | FPS | 1 % low | judder % | vblank 2v |
+|---|---|---|---|---|
+| Outside Castle Town - West | 59.46 -> 60.00 | 46.1 -> 49.2 | 0.11 -> 0.39 | 1 -> 0 |
+| Ordon Village | 59.45 -> 60.00 | 51.4 -> 53.0 | 0 -> 0 | 0 -> 0 |
+| Link's House | 59.88 -> 60.00 | 55.0 -> 56.3 | 0 -> 0 | 0 -> 0 |
+| Hyrule Field | 58.64 -> 60.01 | 40.4 -> 40.4 | 0.68 -> 1.67 | 5 -> 7 |
+| Castle Town | 60.00 -> 60.00 | 59.9 -> 59.7 | 0 -> 0 | 0 -> 0 |
+| South Faron Woods | 59.97 -> 60.00 | 57.6 -> 59.9 | 0 -> 0 | 0 -> 0 |
+| Kakariko Village | 60.00 -> 60.00 | 59.9 -> 59.9 | 0 -> 0 | 0 -> 0 |
+| Zora's Domain | 59.25 -> 60.00 | 44.7 -> 47.8 | 0.11 -> 0.39 | 0 -> 0 |
+| Lake Hylia | 59.97 -> 60.00 | 57.3 -> 56.9 | 0 -> 0 | 0 -> 0 |
+| Forest Temple | 60.00 -> 60.00 | 59.9 -> 59.9 | 0 -> 0 | 0 -> 0 |
+
+The goal of the investigation is met at 1785 / 460 / 1600: 60.0 FPS in all ten zones. The game thread's work did not
+change (Hyrule Field tick frame 16.5 ms, own 15.3; interpolated 9.1): the limiter no longer throws the spare time away.
+The 1 % low and judder_pct are computed on the main loop's intervals, which the grid makes uneven on purpose (a late
+tick frame followed by a short interpolated one): Hyrule Field's 1 % low stays 40 and its judder_pct rises to 1.67 %,
+while the presents stay on vsync (1792 frames of one vblank, 7 of two, of 1799). Input latency (30 s summaries)
+mean 9.5-16.4 ms, as with 720p60-16. Visual check: the user's report.

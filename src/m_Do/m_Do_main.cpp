@@ -455,13 +455,25 @@ void main01(void) {
             // H33: report the sleep that actually elapsed to the game clock (the interval it
             // ends is the one advance() measures next).
             const Uint64 limiterStart = SDL_GetTicksNS();
+#ifdef __SWITCH__
+            // aleks2 (720p60 step 11): on a fixed grid by default, so a late tick frame is made up by the
+            // interpolated frame after it (perf-lab frame_limiter = grid | relative).
+            Limiter::duration_t sleepTime = dusk::frame_telemetry::lab().frameLimiterGrid
+                                                ? main_loop_limiter.SleepOnGrid(target_ns)
+                                                : main_loop_limiter.Sleep(target_ns);
+            if (!dusk::frame_telemetry::lab().frameLimiterGrid) {
+                main_loop_limiter.ResetGrid();
+            }
+#else
             Limiter::duration_t sleepTime = main_loop_limiter.Sleep(target_ns);
+#endif
             dusk::game_clock::note_wait(dusk::game_clock::WaitKind::Limiter,
                                         SDL_GetTicksNS() - limiterStart);
             dusk::frameUsagePct =
                 100.0f * (1.0f - static_cast<float>(sleepTime) / static_cast<float>(target_ns));
         } else {
             main_loop_limiter.Reset();
+            main_loop_limiter.ResetGrid();  // aleks2 (720p60 step 11): uncapped, the grid restarts when the cap returns
         }
     } while (dusk::IsRunning);
 

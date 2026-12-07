@@ -210,6 +210,8 @@ LabOptions parse_lab_options(std::string_view text) {
             o.mistScale = static_cast<unsigned>(v[0] - '0');  // 720p60 step 9
         } else if (key == "tour_matrix_zones" && (v == "heavy" || v == "all")) {
             o.tourMatrixAll = v == "all";  // 720p60 step 9
+        } else if (key == "frame_limiter" && (v == "grid" || v == "relative")) {
+            o.frameLimiterGrid = v == "grid";  // 720p60 step 11
         } else if (key == "end_frame_slack" && (v == "1" || v == "2" || v == "interp")) {
             o.endFrameSlack = v == "interp" ? 3u : static_cast<unsigned>(v[0] - '0');  // 720p60 step 10
         } else if (key == "audio_play_wait" && parse_bool(v, b)) {
@@ -334,7 +336,7 @@ std::string describe(const LabOptions& o) {
     char buf[2048];
     std::snprintf(buf, sizeof buf,
         "gpu_timing=%s rt_pool=%u drs_steps=%s drs_target_fps=%d drs_log=%d drs_stress_transitions=%u "
-        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s gpu_groups=%d mist_scale=%u tour_matrix_zones=%s end_frame_slack=%s",
+        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s gpu_groups=%d mist_scale=%u tour_matrix_zones=%s end_frame_slack=%s frame_limiter=%s",
         o.gpuTiming == GpuTiming::Always ? "always" : o.gpuTiming == GpuTiming::Off ? "off" : "auto", o.rtPool,
         steps.c_str(), o.drsTargetFps, o.drsVerbose ? 1 : 0, o.stressTransitions, o.stressIntervalMs,
         o.stressLadder ? "ladder" : "steps", fifo_fast_name(o.fifoFast).c_str(), o.logicCoreMask, o.swapInterval, o.hudFast ? 1 : 0, o.minimapPan ? 1 : 0, o.texrepBudgetMb,
@@ -344,7 +346,7 @@ std::string describe(const LabOptions& o) {
         o.mallinfoGuardWarmupOnly ? "warmup" : "always", o.audioCore, o.gpuLevel, o.profileFifo ? 1 : 0, o.mallocDirect ? 1 : 0,
         o.rwlockQuiet ? 1 : 0, o.fifoQuiet ? 1 : 0, o.audioPlayWait ? 1 : 0, o.interpPredictP90 ? "p90" : "ema", o.endFrameMode == 2 ? "async" : o.endFrameMode == 1 ? "double" : "sync",
         o.gpuGroups ? 1 : 0, o.mistScale, o.tourMatrixAll ? "all" : "heavy",
-        o.endFrameSlack == 3 ? "interp" : o.endFrameSlack == 2 ? "2" : "1");
+        o.endFrameSlack == 3 ? "interp" : o.endFrameSlack == 2 ? "2" : "1", o.frameLimiterGrid ? "grid" : "relative");
     return buf;
 }
 

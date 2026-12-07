@@ -1,5 +1,6 @@
 // aleks2 (V1-c1): host test for src/dusk/perf_core.cpp -- lab options, per-frame attribution,
 // window statistics, the "only when the GPU is the limit" DRS policy and the stress pattern.
+#include "dusk/frame_pacing.hpp"  // 720p60 step 11
 #include "dusk/perf_core.hpp"
 #include "dusk/perf_report.hpp"
 
@@ -175,6 +176,50 @@ static void test_options() {
           !parse_lab_options("end_frame_slack = 3\n").unknown.empty());
     CHECK(describe(parse_lab_options("")).find("end_frame_slack=interp") != std::string::npos);
     CHECK(describe(parse_lab_options("end_frame_slack=1\n")).find("end_frame_slack=1") != std::string::npos);
+    // 720p60 step 11: frame_limiter grid | relative, grid by default, others refused
+    CHECK(parse_lab_options("").frameLimiterGrid && !parse_lab_options("frame_limiter = relative\n").frameLimiterGrid &&
+          parse_lab_options("frame_limiter = grid\n").frameLimiterGrid);
+    CHECK(parse_lab_options("frame_limiter = vsync\n").frameLimiterGrid &&
+          !parse_lab_options("frame_limiter = vsync\n").unknown.empty());
+    CHECK(describe(parse_lab_options("")).find("frame_limiter=grid") != std::string::npos);
+    CHECK(describe(parse_lab_options("frame_limiter=relative\n")).find("frame_limiter=relative") != std::string::npos);
+    {
+        using dusk::frame_pacing::grid_step;
+        const std::uint64_t P = 16'666'667;
+        // first frame: no sleep, the grid starts at now
+        CHECK(grid_step(0, 1000, P).due == 1000 && grid_step(0, 1000, P).sleep == 0);
+        // on time: sleep to the next due time
+        CHECK(grid_step(1000, 1000 + 9'000'000, P).due == 1000 + P &&
+              grid_step(1000, 1000 + 9'000'000, P).sleep == P - 9'000'000);
+        // late by 2 ms: no sleep, the due time stays on the grid, so the next frame sleeps 2 ms less
+        const auto late = grid_step(1000, 1000 + P + 2'000'000, P);
+        CHECK(late.due == 1000 + P && late.sleep == 0);
+        const auto next = grid_step(late.due, late.due + 2'000'000 + 9'000'000, P);
+        CHECK(next.due == 1000 + 2 * P && next.sleep == P - 11'000'000);
+        // tick 18 ms + interpolated 9 ms, repeated: one frame per period on average, never a restart
+        std::uint64_t mark = 0, now = 5'000'000, frames = 0;
+        for (int i = 0; i < 1000; ++i) {
+            const auto s = grid_step(mark, now, P);
+            mark = s.due;
+            now += s.sleep + ((i & 1) ? 9'000'000 : 18'000'000);
+            ++frames;
+        }
+        CHECK(now - 5'000'000 <= 1000 * P + 18'000'000 && now - 5'000'000 >= 999 * P);
+        // more than one period behind: the grid restarts at now (no burst of frames to catch up)
+        CHECK(grid_step(1000, 1000 + 3 * P, P).due == 1000 + 3 * P && grid_step(1000, 1000 + 3 * P, P).sleep == 0);
+        // never faster than the cap: frames of 1 ms still start one period apart
+        mark = 0; now = 1;
+        std::uint64_t first = 0;
+        for (int i = 0; i < 100; ++i) {
+            const auto s = grid_step(mark, now, P);
+            if (i == 0) first = s.due;
+            mark = s.due;
+            now += s.sleep + 1'000'000;
+        }
+        CHECK(mark - first == 99 * P);
+        // period 0 (no cap): never sleeps
+        CHECK(grid_step(1000, 2000, 0).sleep == 0);
+    }
     // FIFO-opt fast paths
     CHECK(parse_lab_options("").fifoFast == 31);  // 720p60 step 5: all by default
     CHECK(parse_lab_options("fifo_fast=all\n").fifoFast == 31);
