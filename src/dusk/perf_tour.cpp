@@ -284,7 +284,7 @@ std::string describe_axes(const std::vector<MatrixAxis>& axes) {
     return s;
 }
 
-std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes) {
+std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes, bool allZones) {
     std::vector<PlanStep> plan;
     const auto step = [&](std::size_t zone, std::size_t changedAxis, std::size_t value) {
         PlanStep s;
@@ -298,7 +298,7 @@ std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<M
     };
     for (std::size_t z = 0; z < base.size(); ++z) {
         step(z, axes.size(), 0);  // the baseline
-        if (std::string_view{base[z].category}.rfind("heavy", 0) != 0) {
+        if (!allZones && std::string_view{base[z].category}.rfind("heavy", 0) != 0) {
             continue;
         }
         for (std::size_t a = 0; a < axes.size(); ++a) {

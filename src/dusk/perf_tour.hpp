@@ -66,8 +66,10 @@ struct PlanStep {
 };
 /// One factor at a time, grouped by zone so a zone loads once: each zone measured with the baseline (every axis at
 /// its first value); the heavy zones (class "heavy...") also once per other value of each axis, the rest at baseline.
-/// Without axes: one step per zone, no values.
-std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes);
+/// Without axes: one step per zone, no values. 720p60 step 9: allZones (perf-lab tour_matrix_zones = all) measures
+/// every zone once per other value, not only the heavy ones.
+std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes,
+    bool allZones = false);
 /// The plan zones() follows (empty: the plain tour) and the spec the report names.
 void set_plan(std::vector<PlanStep> plan, std::string spec);
 const PlanStep* plan_step(std::size_t index);  ///< nullptr without a matrix

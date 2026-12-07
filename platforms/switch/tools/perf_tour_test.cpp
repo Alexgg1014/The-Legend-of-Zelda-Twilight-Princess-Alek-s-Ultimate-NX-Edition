@@ -404,6 +404,14 @@ void test_matrix() {
     set_plan({}, "");
     CHECK(zones().size() == base.size() && plan_step(0) == nullptr);
     CHECK(build_plan(base, {}).size() == base.size());
+    // 720p60 step 9: tour_matrix_zones = all -- every zone once per value, still grouped by zone, baseline first
+    const auto all = build_plan(base, axes, true);
+    CHECK(all.size() == base.size() * 4);
+    for (std::size_t i = 1; i < all.size(); ++i) {
+        CHECK(all[i].zone >= all[i - 1].zone);
+    }
+    CHECK(all[4].zone == 1 && all[4].label == "hud_fast=0 swap_interval=1 minimap_pan=0");
+    CHECK(build_plan(base, {}, true).size() == base.size());
 }
 
 int main(int argc, char** argv) {

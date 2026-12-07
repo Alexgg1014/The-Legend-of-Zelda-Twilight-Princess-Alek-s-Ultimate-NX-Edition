@@ -4665,6 +4665,132 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
     }
 }
 
+#if TARGET_PC
+// aleks2 (720p60 step 9): perf-lab mist_scale = 1 | 2 | 4, set by dusk/frame_telemetry.cpp. Above 1, the mist (the
+// cloud packet's camera-facing quads, mMoyaMode < 50) is drawn into an offscreen target of 1/scale the render size and
+// composited once, instead of ~40 alpha-blended quads over the whole 720p picture (Kakariko: 5.3 ms of GPU at 460 MHz).
+//   pass A: the quads exactly as the game draws them (same TEV, fog and blend), colour only, into a target cleared to
+//           (0,0,0,0): C' = c*a + C*(1-a) (additive modes: C' = c*a + C);
+//   pass B: the same quads, alpha only, blend (ONE, INVSRCALPHA): the opacity O' = a + O*(1-a) (skipped when additive);
+//   composite: one quad over the viewport, blend (ONE, INVSRCALPHA): scene' = C + scene*(1-O), what the quads give
+//           drawn one by one over the scene, at 1/scale the resolution.
+// The offscreen target needs an alpha channel: the EFB format is RGBA6 for the two passes and the copy (Aurora keeps
+// alpha only for RGBA6, gx.hpp efb_has_alpha) and back to RGB8 after.
+// 4 by default since build 720p60-14 (Kakariko 56.3 -> 59.8 FPS, no visible difference on the console); here as well
+// as in perf_core.hpp, because a normal player never reads perf-lab.ini.
+int g_duskMistScale = 4;
+
+namespace {
+struct MistQuad {
+    cXyz pos[4];
+    u8 alpha;
+};
+
+void mist_emit_quads(const MistQuad* quads, int count, GXColor color_reg0, bool twoTexCoords) {
+    for (int i = 0; i < count; i++) {
+        const cXyz* pos = quads[i].pos;
+        color_reg0.a = quads[i].alpha;
+        GXSetTevColor(GX_TEVREG0, color_reg0);
+        GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+        GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
+        GXTexCoord2s16(0, 0);
+        if (twoTexCoords) GXTexCoord2s16(0, 0);
+        GXPosition3f32(pos[1].x, pos[1].y, pos[1].z);
+        GXTexCoord2s16(0xFF, 0);
+        if (twoTexCoords) GXTexCoord2s16(0xFF, 0);
+        GXPosition3f32(pos[2].x, pos[2].y, pos[2].z);
+        GXTexCoord2s16(0xFF, 0xFF);
+        if (twoTexCoords) GXTexCoord2s16(0xFF, 0xFF);
+        GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
+        GXTexCoord2s16(0, 0xFF);
+        if (twoTexCoords) GXTexCoord2s16(0, 0xFF);
+        GXEnd();
+    }
+}
+
+// The blend mode of pass A is the game's, already set by drawCloudShadow.
+void mist_draw_reduced(const MistQuad* quads, int count, GXColor color_reg0, bool additive, int scale, Mtx drawMtx) {
+    u32 renderW = 0, renderH = 0;
+    AuroraGetRenderSize(&renderW, &renderH);
+    const u32 w = renderW / scale > 0 ? renderW / scale : 1;
+    const u32 h = renderH / scale > 0 ? renderH / scale : 1;
+    // An identifier, not memory: Aurora keys copy textures by this pointer (as the depth-of-field blur's 0..3, 100).
+    void* const copyId = reinterpret_cast<void*>(static_cast<uintptr_t>(0x4D4F59));
+
+    f32 projection[7];
+    GXGetProjectionv(projection);
+    f32 viewport[6];  // logical: left, top, width, height, near, far
+    GXGetViewportv(viewport);
+
+    GXCreateFrameBuffer(w, h);
+    // In an offscreen pass the logical viewport is in target pixels (gx.cpp logical_fb_size). The same depth range as
+    // the game's keeps the fog depth; a viewport of the target's own width keeps the fog range adjustment right: its
+    // table is indexed by pixel column and built from the viewport width (command_processor.cpp fog_range_lut_key),
+    // so the centre is moved to the same place in the narrower viewport.
+    GXSetViewport(0.0f, 0.0f, static_cast<f32>(w), static_cast<f32>(h), viewport[4], viewport[5]);
+    if (g_env_light.mFogAdjEnable && viewport[2] > 0.0f) {
+        const f32 center = (static_cast<f32>(g_env_light.mFogAdjCenter) - viewport[0]) * static_cast<f32>(w) / viewport[2];
+        GXSetFogRangeAdj(GX_TRUE, static_cast<u16>(center > 0.0f ? center + 0.5f : 0.0f), &g_env_light.mXFogTbl);
+    }
+    GXSetPixelFmt(GX_PF_RGBA6_Z24, GX_ZC_LINEAR);
+    GXSetColorUpdate(GX_ENABLE);
+    GXSetAlphaUpdate(GX_DISABLE);
+    mist_emit_quads(quads, count, color_reg0, false);
+    if (!additive) {
+        GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_LO_SET);
+        GXSetColorUpdate(GX_DISABLE);
+        GXSetAlphaUpdate(GX_ENABLE);
+        mist_emit_quads(quads, count, color_reg0, false);
+    }
+    GXSetColorUpdate(GX_ENABLE);
+    GXSetAlphaUpdate(GX_DISABLE);
+    GXSetTexCopySrc(0, 0, w, h);
+    GXSetTexCopyDst(w, h, GX_TF_RGBA8, GX_FALSE);
+    GXCopyTex(copyId, GX_FALSE);
+    GXRestoreFrameBuffer();
+    GXSetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
+    GXSetViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
+
+    TGXTexObj texObj;
+    GXInitTexObj(&texObj, copyId, w, h, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    GXLoadTexObj(&texObj, GX_TEXMAP0);
+    GXSetNumChans(0);
+    GXSetNumTexGens(1);
+    GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+    GXSetNumIndStages(0);
+    GXSetNumTevStages(1);
+    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    GXSetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
+    GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+    GXSetTevColorOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+    GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    GXSetFog(GX_FOG_NONE, 0.0f, 0.0f, 0.0f, 0.0f, GXColor{0, 0, 0, 0});
+    GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+    GXSetZMode(GX_DISABLE, GX_ALWAYS, GX_DISABLE);
+    GXSetCullMode(GX_CULL_NONE);
+    GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_LO_SET);
+    Mtx44 ortho;
+    C_MTXOrtho(ortho, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 10.0f);
+    GXSetProjection(ortho, GX_ORTHOGRAPHIC);
+    GXLoadPosMtxImm(cMtx_getIdentity(), GX_PNMTX0);
+    GXSetCurrentMtx(GX_PNMTX0);
+    GXClearVtxDesc();
+    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+    GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S8, 0);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S8, 0);
+    mDoGph_drawFilterQuad(1, 1);
+
+    // What the game drew with before: its projection, the mist's position matrix and its fog.
+    GXSetProjectionv(projection);
+    GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
+    dKy_GxFog_set();
+}
+}  // namespace
+#endif
+
 void drawCloudShadow(Mtx drawMtx, u8** tex) {
     ZoneScoped;
     dScnKy_env_light_c* envlight = dKy_getEnvlight();
@@ -4831,13 +4957,20 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
             var_f29 = g_env_light.field_0xebc;
         }
 
+#if TARGET_PC
+        // 720p60 step 9: the quads are gathered first (s_cloud.read once per quad), then drawn once or twice.
+        MistQuad quads[64];
+        int quadCount = 0;
+#endif
         for (int i = 0; i < cloud_packet->mCount; i++) {
             cXyz pos[4];
             f32 size = cloud_packet->mCloudEff[i].mSize;
 
             if (!(cloud_packet->mCloudEff[i].mAlpha <= 0.01f)) {
                 color_reg0.a = 255.0f * (cloud_packet->mCloudEff[i].mAlpha * var_f29);
+#if !TARGET_PC
                 GXSetTevColor(GX_TEVREG0, color_reg0);
+#endif
 
                 sp5C.x = cloud_packet->mCloudEff[i].mBasePos.x + cloud_packet->mCloudEff[i].mPosition.x;
                 sp5C.y = cloud_packet->mCloudEff[i].mBasePos.y + cloud_packet->mCloudEff[i].mPosition.y;
@@ -4876,6 +5009,15 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
                 pos[3].y = sp5C.y + sp68.y;
                 pos[3].z = sp5C.z + sp68.z;
 
+#if TARGET_PC
+                if (quadCount < static_cast<int>(sizeof(quads) / sizeof(quads[0]))) {
+                    MistQuad& q = quads[quadCount++];
+                    for (int k = 0; k < 4; k++) {
+                        q.pos[k] = pos[k];
+                    }
+                    q.alpha = color_reg0.a;
+                }
+#else
                 if (g_env_light.mMoyaMode < 50) {
                     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                     GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
@@ -4903,8 +5045,19 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
                     GXTexCoord2s16(0, 0xFF);
                     GXEnd();
                 }
+#endif
             }
         }
+
+#if TARGET_PC
+        if (g_env_light.mMoyaMode < 50 && g_duskMistScale > 1 && quadCount > 0) {
+            const u8 mode = g_env_light.mMoyaMode;
+            const bool additive = mode == 3 || mode == 4 || mode == 6 || mode == 10 || mode == 11;
+            mist_draw_reduced(quads, quadCount, color_reg0, additive, g_duskMistScale, drawMtx);
+        } else {
+            mist_emit_quads(quads, quadCount, color_reg0, g_env_light.mMoyaMode >= 50);
+        }
+#endif
 
         GXSetClipMode(GX_CLIP_ENABLE);
         J3DShape::resetVcdVatCache();

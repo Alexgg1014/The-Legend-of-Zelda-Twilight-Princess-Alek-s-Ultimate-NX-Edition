@@ -2134,7 +2134,8 @@ bool start_tour(std::string& error) {
         if (!axes.empty()) {
             r.tourLabSaved = frame_telemetry::lab();
             r.tourLabSet = true;
-            perf_tour::set_plan(perf_tour::build_plan(perf_tour::base_zones(), axes), spec);
+            perf_tour::set_plan(
+                perf_tour::build_plan(perf_tour::base_zones(), axes, frame_telemetry::lab().tourMatrixAll), spec);
             Log.info("performance tour: matrix '{}' read as {}, {} measurements", spec,
                 perf_tour::describe_axes(axes), perf_tour::zones().size());
         }

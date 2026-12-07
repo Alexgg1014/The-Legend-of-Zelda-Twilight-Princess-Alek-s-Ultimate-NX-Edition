@@ -549,3 +549,62 @@ confirms it as the next target. Without it, the stock limit is the CPU: tick fra
 The session log dusklight-20261206-213641.log does not match the tours (its heartbeats stay on stage D_MN10 at
 1581/460/2133 then 1224 MHz, docked from t=1000 s); the tour JSONs carry their own per-zone clocks and are the
 reference here.
+
+## Step 9: the mist at reduced resolution (build 720p60-13, 2026-12-06)
+
+The mist is the largest GPU phase where it draws (Kakariko 5.3 ms, South Faron 3.8 ms at 1785 / 460 / 1600; ~7 ms at
+stock clocks): `drawCloudShadow` (d_kankyo_rain.cpp), up to 50 camera-facing quads, one texture, one TEV stage, fog,
+alpha blend, Z off, large on screen. Compression did not move it, so its cost is most likely fill (fragments and
+blending), which scales with the pixel count.
+
+What changed (perf-lab `mist_scale = 1 | 2 | 4`, default 1, runtime key):
+- src/d/d_kankyo_rain.cpp: on PC the quads are gathered first (`s_cloud.read` once per quad), then drawn. At 1 they are
+  drawn as before, same commands in the same order. Above 1, for mMoyaMode < 50 (the mode >= 50 branch reads the frame
+  buffer and is left as it is):
+  - GXCreateFrameBuffer(render size / scale), cleared to (0,0,0,0); EFB format RGBA6 so alpha is written and kept by
+    the copy (Aurora: gx.hpp efb_has_alpha);
+  - pass A, colour only: the quads with the game's own TEV, fog and blend: C' = c*a + C*(1-a) (additive modes 3, 4, 6,
+    10, 11: C' = c*a + C);
+  - pass B, alpha only, blend (ONE, INVSRCALPHA): O' = a + O*(1-a) (skipped for the additive modes);
+  - GXCopyTex, GXRestoreFrameBuffer, then one quad over the game's viewport, blend (ONE, INVSRCALPHA), bilinear:
+    scene' = C + scene*(1-O), which is what the quads give drawn one by one over the scene;
+  - the viewport inside the offscreen pass is the target's own size with the game's depth range (fog depth), and the
+    fog range adjustment's centre is moved into it: Aurora's range table is indexed by pixel column and built from the
+    viewport width (command_processor.cpp fog_range_lut_key);
+  - afterwards the game's projection, viewport, position matrix and fog are set back, EFB format RGB8.
+  GX blending has one set of factors for colour and alpha, hence the two passes; at half resolution they fill half the
+  pixels of the original single pass (a quarter each), at quarter resolution an eighth.
+- src/dusk/perf_core.{hpp,cpp}, frame_telemetry.cpp: `mist_scale` (also in tour_matrix) and `tour_matrix_zones =
+  heavy | all` (src/dusk/perf_tour.cpp build_plan: every zone once per value; the mist zones are medium ones).
+- Host tests: perf_core_test (mist_scale default 1, 2 and 4 taken, 3 refused; tour_matrix_zones), perf_tour_test (the
+  all-zones plan: every zone x values, grouped by zone).
+
+Console run (aleks2-deps/measurements/perf-lab-step9-mist-half): extended tour, `tour_matrix = mist_scale:1,2,4`,
+`tour_matrix_zones = all`: each zone measured three times in a row, so the three see the same weather and time of
+day. To read: drawIndScreen per zone and value, FPS, and the mist's look at 2 and 4 (edges of buildings through the
+mist, the mist's softness, any seam or shift).
+
+### Step 9 result (build 720p60-13, 2026-12-07)
+
+Tour 102254 at 1785 / 460 / 1600, Custom, cap 60, `tour_matrix = mist_scale:1,2,4`, every zone: completed, 30
+measurements, no crash (session log dusklight-20261207-112200.log). The mist drew in Kakariko only this time (South
+Faron Woods had none, so it ran at 60.0 in all three), so Kakariko is the only zone that measures it:
+
+| Kakariko Village | FPS | 1% low | GPU ms | mist ms (est.) | interpolated frames over 16.7 ms |
+|---|---|---|---|---|---|
+| mist_scale = 1 | 56.27 | 41.6 | 15.33 | 5.30 | 268 / 789 |
+| mist_scale = 2 | 58.45 | 46.7 | 12.95 | ~2.9 | 97 / 854 |
+| mist_scale = 4 | 59.76 | 52.7 | 10.88 | ~1.0 | 26 / 893 |
+
+GPU -2.38 ms at half resolution, -4.45 ms at quarter, as the pixel count predicts (two passes: 1/2 and 1/8 of the
+original fill). The mist's time no longer shows under drawIndScreen once it is drawn in an offscreen pass: deko3d's
+group is reset by the pass change, so it lands in "(between groups)" (0.77 -> 3.35 -> 1.48 ms); the estimate above
+adds that increase back. Cost on the CPU side: +51 draws a frame (pass B and the composite), FIFO worker 5.17 -> 5.33
+-> 5.11 ms a frame (within noise). The other nine zones: same FPS and GPU at 1, 2 and 4 within noise (no mist there).
+The look at 2 and 4 is the user's call before any default changes.
+
+Decision (build 720p60-14): the user saw no difference and no defect in Kakariko's mist at 2 or at 4, so the quarter
+resolution is the default: g_duskMistScale = 4 (d_kankyo_rain.cpp; normal players never read perf-lab.ini) and
+LabOptions::mistScale = 4 (perf_core.hpp); `mist_scale = 1` in perf-lab.ini draws it as before. What the visual check
+did not cover: South Faron's mist (absent during the tour) and the additive mist modes (3, 4, 6, 10, 11); to watch
+when they show up in play.

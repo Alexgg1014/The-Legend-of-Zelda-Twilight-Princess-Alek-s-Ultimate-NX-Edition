@@ -155,6 +155,14 @@ struct LabOptions {
     // reports it per zone (gpu_groups). Off by default (a few dozen marker commands a frame). Read at start-up and
     // after a tour (restore_lab).
     bool gpuGroups = false;
+    // 720p60 step 9: mist_scale = 1 | 2 | 4 -- the mist (d_kankyo_rain.cpp drawCloudShadow, the cloud packet's quads)
+    // drawn into an offscreen target of 1/scale the render size, then composited once; 1 = drawn over the picture as
+    // before. Can change while the game runs (tour_matrix = mist_scale:1,2,4). 4 by default since build 720p60-14
+    // (step 9 tour: Kakariko 56.3 -> 59.8 FPS, GPU -4.45 ms; no difference seen on the console), as g_duskMistScale.
+    unsigned mistScale = 4;
+    // 720p60 step 9: tour_matrix_zones = heavy | all -- which zones the tour matrix measures once per value: the heavy
+    // ones (as since V1-rc9) or every zone (the mist is in South Faron Woods and Kakariko, medium zones).
+    bool tourMatrixAll = false;
     std::string unknown;        // keys or values not understood, for the log
 };
 

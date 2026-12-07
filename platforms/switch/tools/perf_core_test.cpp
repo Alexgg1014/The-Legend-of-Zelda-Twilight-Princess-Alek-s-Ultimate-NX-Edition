@@ -159,6 +159,14 @@ static void test_options() {
     // 720p60 step 7: gpu_groups, off by default
     CHECK(!parse_lab_options("").gpuGroups && parse_lab_options("gpu_groups = 1\n").gpuGroups);
     CHECK(describe(parse_lab_options("gpu_groups=on\n")).find("gpu_groups=1") != std::string::npos);
+    // 720p60 step 9: mist_scale 1 | 2 | 4 (4 by default since 720p60-14, others refused); tour_matrix_zones
+    CHECK(parse_lab_options("").mistScale == 4 && parse_lab_options("mist_scale = 2\n").mistScale == 2 &&
+          parse_lab_options("mist_scale = 1\n").mistScale == 1);
+    CHECK(parse_lab_options("mist_scale = 3\n").mistScale == 4 && !parse_lab_options("mist_scale = 3\n").unknown.empty());
+    CHECK(describe(parse_lab_options("mist_scale=2\n")).find("mist_scale=2") != std::string::npos);
+    CHECK(!parse_lab_options("").tourMatrixAll && parse_lab_options("tour_matrix_zones = all\n").tourMatrixAll &&
+          !parse_lab_options("tour_matrix_zones = heavy\n").tourMatrixAll);
+    CHECK(describe(parse_lab_options("tour_matrix_zones=all\n")).find("tour_matrix_zones=all") != std::string::npos);
     // FIFO-opt fast paths
     CHECK(parse_lab_options("").fifoFast == 31);  // 720p60 step 5: all by default
     CHECK(parse_lab_options("fifo_fast=all\n").fifoFast == 31);
