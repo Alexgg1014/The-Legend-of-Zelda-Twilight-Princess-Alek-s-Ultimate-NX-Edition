@@ -183,6 +183,19 @@ static void test_options() {
           !parse_lab_options("frame_limiter = vsync\n").unknown.empty());
     CHECK(describe(parse_lab_options("")).find("frame_limiter=grid") != std::string::npos);
     CHECK(describe(parse_lab_options("frame_limiter=relative\n")).find("frame_limiter=relative") != std::string::npos);
+    // 720p60 step 12: tour_daytime keep | 0..23 (12 by default), tour_weather keep | clear (clear by default)
+    CHECK(parse_lab_options("").tourDaytimeHour == 12 && parse_lab_options("").tourWeatherClear);
+    CHECK(parse_lab_options("tour_daytime = keep\n").tourDaytimeHour == -1 &&
+          parse_lab_options("tour_daytime = 0\n").tourDaytimeHour == 0 &&
+          parse_lab_options("tour_daytime = 23\n").tourDaytimeHour == 23);
+    CHECK(parse_lab_options("tour_daytime = 24\n").tourDaytimeHour == 12 &&
+          !parse_lab_options("tour_daytime = 24\n").unknown.empty());
+    CHECK(!parse_lab_options("tour_weather = keep\n").tourWeatherClear &&
+          parse_lab_options("tour_weather = rain\n").tourWeatherClear &&
+          !parse_lab_options("tour_weather = rain\n").unknown.empty());
+    CHECK(describe(parse_lab_options("")).find("tour_daytime=12 tour_weather=clear") != std::string::npos);
+    CHECK(describe(parse_lab_options("tour_daytime=keep\ntour_weather=keep\n")).find("tour_daytime=keep tour_weather=keep") !=
+          std::string::npos);
     {
         using dusk::frame_pacing::grid_step;
         const std::uint64_t P = 16'666'667;

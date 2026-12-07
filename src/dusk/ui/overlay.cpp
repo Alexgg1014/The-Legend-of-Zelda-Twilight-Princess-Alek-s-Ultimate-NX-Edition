@@ -20,6 +20,7 @@
 
 #include <aurora/gfx.h>
 #include <aurora/shader_cache.h>
+#include <aurora/tuning.h>
 #include <borealis/log.hpp>
 #include <dolphin/pad.h>
 #include <fmt/format.h>
@@ -323,11 +324,17 @@ void Overlay::update() {
                 static_cast<double>(now - mFpsLastUpdate) >= 0.5 * static_cast<double>(perfFreq);
             if (refreshLabel) {
                 mFpsLastUpdate = now;
-                set_text_content(mFpsCounter, fmt::format("{:.0f} FPS", fps));
+                std::string label = fmt::format("{:.0f} FPS", fps);
+                if (label != mFpsLabel) {  // 720p60 step 12: an unchanged label needs no new RmlUi layer
+                    mFpsLabel = std::move(label);
+                    mFpsLabelChanged = true;
+                    set_text_content(mFpsCounter, mFpsLabel);
+                }
             }
         } else {
             mFpsCounter->RemoveAttribute("open");
             mFpsLastUpdate = 0;
+            mFpsLabel.clear();
         }
     }
 
@@ -530,6 +537,28 @@ void Overlay::update() {
     } else if (mDocument->IsVisible() && clock::now() - mIdleSince >= std::chrono::seconds(1)) {
         mDocument->Hide();
     }
+
+    // aleks2 (720p60 step 12): with the FPS counter (or the mods list) showing, a frame still ends synchronously
+    // (RmlUi records on the game thread once the FIFO worker is done), which costs what step 10b gained. When only
+    // those passive elements are open and nothing about them changed, the layer Aurora recorded last is the same
+    // picture: it may stand for this frame, which then ends asynchronously (aurora_rmlui_set_layer_reusable). Their
+    // shape (open elements, corner, offset) must have held 0.6 s, longer than a fade (0.5 s at most, overlay.rcss), and
+    // the label not changed this frame (it changes at most twice a second): those frames record a new layer.
+    const bool passiveOnly = !isOpen(mPipelineProgress) && !isOpen(mDocument->GetElementById("bench-status")) &&
+                             !isOpen(mSpeedrunTimer) && mControllerWarning == nullptr && mMenuNotification == nullptr &&
+                             mCurrentToast == nullptr && toasts.empty();
+    std::string shape = fmt::format("{}{}{}|{}|{}", isOpen(mFpsCounter) ? 'f' : '-', isOpen(mModsDisplay) ? 'm' : '-',
+        mDocument->IsVisible() ? 'v' : '-', mFpsCounter != nullptr ? mFpsCounter->GetAttribute<Rml::String>("corner", "") : "",
+        mFpsCounter != nullptr && mFpsCounter->GetLocalProperty(Rml::PropertyId::Bottom) != nullptr
+            ? mFpsCounter->GetLocalProperty(Rml::PropertyId::Bottom)->ToString() : "");
+    const auto shapeNow = clock::now();
+    if (shape != mPassiveShape) {
+        mPassiveShape = std::move(shape);
+        mPassiveShapeSince = shapeNow;
+    }
+    aurora_rmlui_set_layer_reusable(anythingOpen && passiveOnly && mDocument->IsVisible() && !mFpsLabelChanged &&
+                                    shapeNow - mPassiveShapeSince >= std::chrono::milliseconds(600));
+    mFpsLabelChanged = false;
 }
 
 void Overlay::update_pipeline_progress() {

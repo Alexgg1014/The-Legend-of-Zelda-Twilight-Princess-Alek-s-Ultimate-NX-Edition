@@ -178,6 +178,19 @@ struct Environment {
     std::string companionLayout;
     bool clocksAvailable = false;
     unsigned cpuMhz = 0, gpuMhz = 0, emcMhz = 0;
+    /// 720p60 step 12: what the scene looked like, so two tours can be compared (not part of same_environment).
+    struct Scene {
+        bool known = false;
+        float daytime = -1.0f;        ///< degrees, 15 per hour (the game's daytime)
+        bool darkWorld = false;       ///< twilight: daytime does not apply
+        int raincnt = 0;              ///< rain drops when the window ended (0 = dry)
+        int raincntAtStart = 0;       ///< rain drops when the window began
+        int diceMode = 0;             ///< the field's random weather: 0 sunny, 1 cloudy, 2-5 rain/thunder
+        std::uint64_t mistFrames = 0; ///< frames of the window that drew the mist
+        double mistQuadsPerFrame = 0.0;
+        float pinnedDaytime = -1.0f;  ///< the tour's pin, < 0 none
+        bool weatherPinned = false;
+    } scene;
 };
 
 struct CpuZone {
@@ -203,6 +216,7 @@ struct ZoneResult {
     std::string uniformMismatchSection;
     std::uint64_t framesWithEvent = 0;  ///< frames of the window with an event running
     std::uint64_t framesWithUiVisible = 0;
+    std::uint64_t uiLayerReusedFrames = 0;  ///< 720p60 step 12: async frames over a reused RmlUi layer (FPS counter)
     Interpolation interp;
     frame_kind_waits::Counters frameKinds;  ///< 720p60 step 0: over the measurement window
     Loading loading;

@@ -4679,6 +4679,10 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
 // 4 by default since build 720p60-14 (Kakariko 56.3 -> 59.8 FPS, no visible difference on the console); here as well
 // as in perf_core.hpp, because a normal player never reads perf-lab.ini.
 int g_duskMistScale = 4;
+// aleks2 (720p60 step 12): frames that drew the mist and the quads drawn, cumulative, so a tour zone can say whether
+// its mist drew (dusk/benchmark.cpp takes the window's difference). Game thread.
+unsigned long long g_duskMistFrames = 0;
+unsigned long long g_duskMistQuads = 0;
 
 namespace {
 struct MistQuad {
@@ -4817,6 +4821,8 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
     f32 var_f29 = 1.0f;
 
     if (cloud_packet->mCount > 0) {
+        ++g_duskMistFrames;  // aleks2 (720p60 step 12)
+        g_duskMistQuads += static_cast<unsigned long long>(cloud_packet->mCount);
         j3dSys.reinitGX();
         
         if (dComIfGd_getView() != NULL) {

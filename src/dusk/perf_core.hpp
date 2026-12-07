@@ -172,6 +172,11 @@ struct LabOptions {
     // grid, a late frame made up by the next one, at most one period of debt (dusk/frame_pacing.hpp), or as before
     // (each frame at least 1/cap after the previous sleep). grid by default; can change while the game runs.
     bool frameLimiterGrid = true;
+    // 720p60 step 12: the performance tour pins the scene so two tours compare: tour_daytime = keep | 0..23 (the hour,
+    // where time passes in the room; stages with a fixed time keep it), 12 by default; tour_weather = keep | clear
+    // (the field's random weather held sunny), clear by default. Read when a tour starts.
+    int tourDaytimeHour = 12;  // -1 = keep
+    bool tourWeatherClear = true;
     std::string unknown;        // keys or values not understood, for the log
 };
 

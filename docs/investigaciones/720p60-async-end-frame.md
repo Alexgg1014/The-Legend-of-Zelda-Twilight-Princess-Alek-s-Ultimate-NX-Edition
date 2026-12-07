@@ -761,3 +761,75 @@ The 1 % low and judder_pct are computed on the main loop's intervals, which the 
 tick frame followed by a short interpolated one): Hyrule Field's 1 % low stays 40 and its judder_pct rises to 1.67 %,
 while the presents stay on vsync (1792 frames of one vblank, 7 of two, of 1799). Input latency (30 s summaries)
 mean 9.5-16.4 ms, as with 720p60-16. Visual check: the user's report.
+
+## Step 12: a comparable tour scene, and the FPS counter without a synchronous end (build 720p60-18, 2026-12-07)
+
+### The tour pins the scene and says what it looked like
+
+Two tours of the same build differed by the scene: South Faron's mist drew in some tours and not in others, and the
+time of day and the field's random weather were whatever the save had. Now:
+- d_kankyo.cpp (setDaytime): `g_duskPinDaytime` (degrees, < 0 = off) replaces the day time where time passes in the
+  room and outside twilight (stages with a fixed time keep it).
+- d_a_kytag06.cpp (dKy_event_proc): `g_duskPinWeatherClear` holds the field's random weather sunny and waiting
+  (state RESET, change time always 30 degrees ahead), so rain fades out (dice_rain_minus) and none starts.
+- d_kankyo_rain.cpp (drawCloudShadow): `g_duskMistFrames` / `g_duskMistQuads`, frames that drew the mist and its quads.
+- dusk/benchmark.cpp: a tour pins both when it starts (perf-lab `tour_daytime = keep | 0..23`, 12 by default;
+  `tour_weather = keep | clear`, clear by default; perf_core.{hpp,cpp}) and begin_restore unpins on every way out
+  (the run's save-state restore puts the player's own time back). Each zone's report gains `environment.scene`:
+  daytime (degrees and hour), twilight, raincnt at the window's start and end, the dice weather mode, mist frames and
+  quads per frame, and the pins in effect.
+
+### The FPS counter keeps the asynchronous end
+
+With any RmlUi document showing, a frame ends synchronously (RmlUi records on the game thread once the FIFO worker
+is done), so a player with the FPS counter on lost what step 10b gained. The counter's label changes at most twice a
+second; between two changes the RmlUi layer is the same picture.
+- extern/aurora: `aurora_rmlui_set_layer_reusable(bool)` (tuning.h), for the next end_frame, reset there. rmlui.cpp
+  keeps the last recorded layer and its size; `reusable_layer` gives it when exactly one document is visible, the
+  layer is an overlay (no backdrop) and the size is the same. aurora.cpp's can_end_frame_async then lets the frame end
+  on the worker, presenting that layer (make_present_callback with it); `aurora_rmlui_reused_frames()` counts them.
+  The render target is written by the next recording after the frame that read it, as it was every frame before 10b.
+- src/dusk/ui/overlay.cpp: reusable when only passive elements are open (FPS counter, mods list), their shape (open
+  elements, corner, offset) has held 0.6 s (a fade is 0.5 s at most), and the label did not change this frame (the
+  label is only set when its text changes). Toasts, pipeline progress, the speedrun timer, the controller warning and
+  menus still end synchronously.
+- Report: `ui_layer_reused_frames` per zone.
+- Host tests: perf_core_test (tour_daytime, tour_weather), perf_tour_test (the scene block, ui_layer_reused_frames),
+  benchmark-report, fifo-double-buffer (TSan) pass.
+
+Console run: one extended tour with the FPS counter ON, defaults, compared with tour 132053 (720p60-17, counter off).
+Expected: worker_jobs about 1.97 per frame, ui_layer_reused_frames close to the zone's frames (a recording about twice
+a second), 60 FPS as before; each zone's scene at 12:00, dry, with the mist frames counted. The pinned time also
+changes the scene from tour 132053, so a zone that differs is read with its scene block.
+
+### Step 12 result (build 720p60-18, 2026-12-07)
+
+Tour 142815 (log dusklight-20261207-152529.log, perf-lab-step12-tour-scene-fps), FPS counter on, 1785 / 460 / 1600;
+tour 142658 before it was cancelled by a menu (the counter being turned on). Log: "time of day pinned at 12:00,
+weather held clear". (The Lab options log line stops at frame_limiter=grid: the log cuts lines near 800 characters;
+the tour_daytime / tour_weather values show in the line above and in each zone's scene block.)
+
+| Zone | FPS | 1 % low (132053 -> 142815) | jobs/frame | layer reused / frames | mist frames |
+|---|---|---|---|---|---|
+| Outside Castle Town - West | 60.00 | 49.2 -> 46.5 | 1.99 | 1787 / 1799 | 0 |
+| Ordon Village | 60.00 | 53.0 -> 49.2 | 2.00 | 1795 / 1800 | 0 |
+| Link's House | 60.00 | 56.3 -> 55.8 | 2.00 | 1793 / 1800 | 0 |
+| Hyrule Field | 60.00 | 40.4 -> 39.8 | 1.99 | 1781 / 1800 | 0 |
+| Castle Town | 60.00 | 59.7 -> 53.4 | 2.00 | 1800 / 1799 | 0 |
+| South Faron Woods | 60.00 | 59.9 -> 59.9 | 2.00 | 1801 / 1800 | 0 |
+| Kakariko Village | 60.00 | 59.9 -> 56.6 | 2.00 | 1797 / 1800 | 1801 (50 quads) |
+| Zora's Domain | 59.99 | 47.8 -> 45.7 | 1.99 | 1790 / 1800 | 0 |
+| Lake Hylia | 60.00 | 56.9 -> 56.1 | 2.00 | 1801 / 1800 | 0 |
+| Forest Temple | 60.00 | 59.9 -> 59.9 | 2.00 | 1800 / 1799 | 0 |
+
+- FPS counter: the asynchronous end holds with it showing (1.99-2.00 worker jobs per frame; 1.00 is what a
+  synchronous end gives). Almost every frame reused the layer: the label is set only when its text changes, and at a
+  steady 60 it rarely does (0-19 recordings per 30 s window). The window counts can exceed the frames by one or two
+  (different counters, opened a frame apart).
+- Scene: every zone at 12:00, dry (raincnt 0 at both ends). Hyrule Field's dice mode reads 6 (the game's own override,
+  field_0x130b, applied after the pin), still dry. At 12:00 the mist draws only in Kakariko (every frame, 50 quads);
+  South Faron Woods has none, which explains the earlier tours where its mist "did not draw" (another time of day).
+- Cost to read with care: the 1 % lows are lower in several zones and the GPU frame is 0.3-0.5 ms longer in most
+  (Castle Town 10.4 -> 10.9, Kakariko 9.5 -> 10.8 with the mist on every frame). Two causes are mixed in this one
+  tour: the counter's layer composited at every present, and the pinned scene (noon instead of whatever 132053 had).
+  Input latency means 12-18 ms (9.5-16 in 132053). The average stays 60.0 everywhere.

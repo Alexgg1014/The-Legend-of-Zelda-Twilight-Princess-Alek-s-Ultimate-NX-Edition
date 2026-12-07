@@ -310,6 +310,13 @@ void test_reports() {
     completed.zones[0] = measured_zone(0, false, false);
     completed.zones[1] = measured_zone(1, true, false);
     completed.zones[2] = measured_zone(2, true, true);
+    completed.zones[1].env.scene.known = true;  // 720p60 step 12: the scene block, when captured
+    completed.zones[1].env.scene.daytime = 180.0f;
+    completed.zones[1].env.scene.pinnedDaytime = 180.0f;
+    completed.zones[1].env.scene.weatherPinned = true;
+    completed.zones[1].env.scene.mistFrames = 1798;
+    completed.zones[1].env.scene.mistQuadsPerFrame = 24.0;
+    completed.zones[1].uiLayerReusedFrames = 1700;
     completed.totalSeconds = 205.0;
     const std::string json = pt::build_report(completed, pt::zones());
     std::ofstream("perf_tour_test.completed.json", std::ios::binary) << json;
@@ -318,6 +325,8 @@ void test_reports() {
     CHECK(contains(json, "\"fifo_fast_in_effect\": 27"));  // 720p60 step 5
     CHECK(contains(json, "\"light_zone_recovered\": true"));
     CHECK(contains(json, "\"config_json_written\": false"));
+    CHECK(contains(json, "\"scene\": {") && contains(json, "\"daytime_hour\": 12") && contains(json, "\"mist_frames\": 1798") &&
+          contains(json, "\"weather_pinned\": true") && contains(json, "\"ui_layer_reused_frames\": 1700"));
     const std::string summary = pt::summary_text(completed, pt::zones());
     CHECK(contains(summary, "Outside Castle Town - West (heavy)"));
     CHECK(contains(summary, "stalled then recovered"));

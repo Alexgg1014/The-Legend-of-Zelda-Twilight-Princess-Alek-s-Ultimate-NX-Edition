@@ -39,6 +39,12 @@ private:
     bool mPipelineProgressActive = false;
     // aleks2 (720p60 step 10b): since when nothing in the overlay is open (zero: something is). See update().
     clock::time_point mIdleSince{};
+    // 720p60 step 12: what the passive overlay looks like (which of its elements are open, the counter's corner and
+    // offset), since when, and the counter's label as last set: Aurora may reuse the RmlUi layer while none changes.
+    std::string mPassiveShape;
+    clock::time_point mPassiveShapeSince{};
+    std::string mFpsLabel;
+    bool mFpsLabelChanged = false;
 };
 
 }  // namespace dusk::ui

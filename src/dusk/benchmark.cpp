@@ -37,6 +37,7 @@
 
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
+#include "d/d_kankyo.h"  // 720p60 step 12: the tour's scene (time of day, weather)
 #include "f_op/f_op_overlap_mng.h"
 #include "m_Do/m_Do_audio.h"
 #include "m_Do/m_Do_controller_pad.h"
@@ -71,6 +72,12 @@
 #ifndef ALEKS2_BUILD_TIME
 #define ALEKS2_BUILD_TIME "unknown"
 #endif
+
+// 720p60 step 12: the game's pins and mist counters (d_kankyo.cpp, d_a_kytag06.cpp, d_kankyo_rain.cpp).
+extern float g_duskPinDaytime;
+extern bool g_duskPinWeatherClear;
+extern unsigned long long g_duskMistFrames;
+extern unsigned long long g_duskMistQuads;
 
 namespace dusk::benchmark {
 namespace {
@@ -243,6 +250,10 @@ struct Run {
     game_clock::InterpTelemetry tourInterpAtStart{};
     interp_frames::Counters tourFramesAtStart{};
     frame_kind_waits::Counters tourKindsAtStart{};  // 720p60 step 0
+    unsigned long long tourMistFramesAtStart = 0;    // 720p60 step 12
+    unsigned long long tourMistQuadsAtStart = 0;
+    int tourRaincntAtStart = 0;
+    std::uint64_t tourRmlReusedAtStart = 0;
     std::uint64_t tourProfiledFrames = 0;
 
     // H35: the saves block, held for the life of the run. end_run() releases it in order; if
@@ -978,6 +989,8 @@ std::uint64_t begin_diagnostic(Run& r) {
     });
 }
 
+void unpin_tour_scene();  // 720p60 step 12 (with the tour, below)
+
 // The measurement is over or the run was stopped: stop the capture, and either
 // go back to where the player was or, if nothing was moved, finish.
 void begin_restore(Outcome outcome, std::string detail) {
@@ -989,6 +1002,7 @@ void begin_restore(Outcome outcome, std::string detail) {
     r.outcomeDetail = std::move(detail);
     // Run Profile Matrix: the settings go back first, whatever ended the run.
     profile::clearOverrides();
+    unpin_tour_scene();  // 720p60 step 12 (a no-op outside a tour)
     set_phase(Phase::Restoring);
     // Also when the warp is still pending (cancelled while loading): asking for
     // the original place replaces the request instead of letting it fire.
@@ -1446,6 +1460,32 @@ perf_tour::ZoneResult& tour_zone() {
     return g_run.tourReport.zones[g_run.tourIndex];
 }
 
+// 720p60 step 12: a tour pins the scene (perf-lab tour_daytime / tour_weather) so two tours light, fog and rain alike;
+// begin_restore unpins on every way out.
+void pin_tour_scene() {
+    const auto& lab = frame_telemetry::lab();
+    g_duskPinDaytime = lab.tourDaytimeHour < 0 ? -1.0f : static_cast<float>(lab.tourDaytimeHour) * 15.0f;
+    g_duskPinWeatherClear = lab.tourWeatherClear;
+    Log.info("performance tour: time of day {}, weather {}",
+        lab.tourDaytimeHour < 0 ? std::string("kept") : fmt::format("pinned at {}:00", lab.tourDaytimeHour),
+        lab.tourWeatherClear ? "held clear" : "kept");
+}
+
+void unpin_tour_scene() {
+    g_duskPinDaytime = -1.0f;
+    g_duskPinWeatherClear = false;
+}
+
+void capture_scene(perf_tour::Environment::Scene& s) {
+    s.known = true;
+    s.daytime = g_env_light.daytime;
+    s.darkWorld = dKy_darkworld_check();
+    s.raincnt = g_env_light.raincnt;
+    s.diceMode = g_env_light.dice_wether_mode;
+    s.pinnedDaytime = g_duskPinDaytime;
+    s.weatherPinned = g_duskPinWeatherClear;
+}
+
 void capture_environment(perf_tour::Environment& e) {
     const auto& g = getSettings().game;
     e.mode = mode_name();
@@ -1487,6 +1527,10 @@ void begin_tour_window() {
     r.tourInterpAtStart = game_clock::interp_telemetry();
     r.tourFramesAtStart = game_clock::interp_frame_counters();
     r.tourKindsAtStart = frame_kind_waits::counters();
+    r.tourMistFramesAtStart = g_duskMistFrames;  // 720p60 step 12
+    r.tourMistQuadsAtStart = g_duskMistQuads;
+    r.tourRaincntAtStart = g_env_light.raincnt;
+    r.tourRmlReusedAtStart = aurora_rmlui_reused_frames();
     r.dockedAtStart = perf::is_docked();
     r.flipAtStart = dualscreen::flipActive();
     r.modeChanged = false;
@@ -1556,6 +1600,12 @@ void end_tour_window(bool complete) {
     z.env.maxWidth = r.maxW;
     z.env.maxHeight = r.maxH;
     z.env.modeChangedDuringWindow = r.modeChanged;
+    capture_scene(z.env.scene);  // 720p60 step 12
+    z.uiLayerReusedFrames = aurora_rmlui_reused_frames() - r.tourRmlReusedAtStart;
+    z.env.scene.raincntAtStart = r.tourRaincntAtStart;
+    z.env.scene.mistFrames = g_duskMistFrames - r.tourMistFramesAtStart;
+    z.env.scene.mistQuadsPerFrame = z.env.scene.mistFrames == 0 ? 0.0
+        : static_cast<double>(g_duskMistQuads - r.tourMistQuadsAtStart) / static_cast<double>(z.env.scene.mistFrames);
 }
 
 void end_tour_zone(perf_tour::ZoneStatus status, std::string detail) {
@@ -2119,6 +2169,7 @@ bool start_tour(std::string& error) {
     // V1-rc9: perf-lab.ini tour_matrix: the heavy zones once per value, switched at run time (perf_tour.hpp).
     // v1.1-perf-lab: tour_zones = extended, before the plan (it is built over these zones).
     perf_tour::set_extended(frame_telemetry::lab().tourExtended);
+    pin_tour_scene();  // 720p60 step 12
     perf_tour::set_plan({}, "");
     if (const auto& spec = frame_telemetry::lab().tourMatrix; !spec.empty()) {
         std::string notes;
