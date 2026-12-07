@@ -13,6 +13,8 @@
 // 720p60 step 10: with aurora_gx_set_frame_slack(2) a hand-over waits only for the previous frame's begin, so the game
 // thread may be two frames ahead (two retired buffers); the slack is set per frame (always, alternating as Dusklight
 // does for interpolated frames, at random), never further ahead than that, and a drain still catches up on everything.
+// 720p60 step 13: the worker translates the live buffer outside the buffer mutex; a write that grows (reallocs) the
+// buffer while the worker reads it must wait for that read (test_grow_while_reading, with a slow command processor).
 #include "gx/command_processor.hpp"
 #include "thread.hpp"
 #include "gx/fifo.hpp"
@@ -56,6 +58,8 @@ std::atomic<uint64_t> g_begun{0};  // frames begun (either thread), for the slac
 std::atomic<uint64_t> g_ended{0};
 // Slows the worker down now and then (a staging wait in the begin job), so the game thread runs ahead and waits.
 std::atomic<bool> g_slowWorker{false};
+// 720p60 step 13: slows every process() call, so the worker is in the middle of reading when the game thread grows.
+std::atomic<bool> g_slowProcess{false};
 
 void error(const char* what, uint64_t a = 0, uint64_t b = 0) {
     if (g_errors.fetch_add(1) < 10) {
@@ -76,6 +80,9 @@ ProcessResult process(const uint8_t* data, uint32_t size) noexcept {
         error("process: a command outside a begun frame", g_nextExpected.load());
     }
     const uint32_t count = std::min<uint32_t>(size / kCommandBytes, 5);
+    if (g_slowProcess.load(std::memory_order_relaxed)) {
+        std::this_thread::sleep_for(std::chrono::microseconds(20));
+    }
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t seq = 0;
         uint32_t check = 0;
@@ -326,6 +333,35 @@ static void test_stats(uint32_t mode, uint64_t expectedJobs) {
     CHECK(after.jobs - before.jobs == expectedJobs);
 }
 
+// 720p60 step 13: the buffer starts at 64 KiB after init(); a frame publishes 32 KiB (the slow worker starts reading
+// it) and then writes 80 KiB more, which reallocs the buffer while the worker is still in the published part. Without
+// the grow's wait (fifo.cpp sLiveReading) the worker reads freed memory: ThreadSanitizer reports it, and the sequence
+// check sees garbage.
+static void test_grow_while_reading() {
+    aurora_gx_set_end_frame_mode(0);
+    g_slowProcess.store(true);
+    for (int round = 0; round < 12; ++round) {
+        settle();
+        fifo::init();  // back to the initial capacity
+        ++g_framesStarted;
+        fifo::wait_for_jobs();
+        gfx_begin();
+        fifo::begin_frame();
+        write_commands(4000);
+        fifo::publish();
+        std::this_thread::sleep_for(std::chrono::microseconds(200));  // the worker is reading
+        write_commands(10000);  // grows past 64 KiB, then 128 KiB
+        fifo::publish();
+        fifo::drain(fifo::DrainSite::EndFrame);
+        CHECK(g_nextExpected.load() == g_nextSeq);
+        fifo::end_frame();
+        gfx_end();
+        g_frameEndSeq = g_nextSeq;
+    }
+    g_slowProcess.store(false);
+    settle();
+}
+
 static void test_shutdown_ends_handed_over_frame() {
     // shutdown() with a frame still with the worker: it is ended first.
     aurora_gx_set_end_frame_mode(2);
@@ -355,6 +391,7 @@ int main() {
     test_two_frames_of_slack();
     test_stats(1, 0);
     test_stats(2, 20);  // a begin and an end job per frame
+    test_grow_while_reading();
     test_shutdown_ends_handed_over_frame();
     // A second init (Aurora re-initialises the FIFO on a device reset) frees and starts over.
     fifo::init();

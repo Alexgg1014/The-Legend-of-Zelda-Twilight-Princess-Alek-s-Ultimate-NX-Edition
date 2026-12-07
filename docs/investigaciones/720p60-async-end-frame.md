@@ -833,3 +833,63 @@ the tour_daytime / tour_weather values show in the line above and in each zone's
   (Castle Town 10.4 -> 10.9, Kakariko 9.5 -> 10.8 with the mist on every frame). Two causes are mixed in this one
   tour: the counter's layer composited at every present, and the pinned scene (noon instead of whatever 132053 had).
   Input latency means 12-18 ms (9.5-16 in 132053). The average stays 60.0 everywhere.
+
+## Step 13: a profile of the FIFO worker as it runs now, and the game thread's wait on the stream mutex (2026-12-07)
+
+The last worker profile (720p60-6) predates fifo_fast = all, cached staging and the asynchronous end. A standard tour
+on build 720p60-18 with the sampler (perf-lab-step13-fifo-profile; profile_main = 1 and profile_fifo = 1: the sampler
+starts only with profile_main, a first run with profile_main = 0 wrote no profile, kept in run1-sans-profil as the
+baseline tour 150842; the Ordon profile has 2 samples). About 1 sample per ms per thread, 30 s per zone.
+
+FIFO worker, Hyrule Field (29 594 samples): idle 30 % (waiting for work), staging wait 20 % (wait_for_gpu_progress in
+acquire_mapped_staging_buffer: the GPU still reads the slot; a sleep, no CPU), translation about 50 %, spread out:
+push_gx_draw 16.7 % inclusive (refresh_pipeline 5.3, build_uniform 4.3, render queue push 2.7 -- its mutex with the
+render worker --, memmove 2.1, memcmp 1.1), handle_xf 5.7 (copy_xf_data 2.7), handle_aurora 4.3, draw_prim 4.5,
+handle_bp 3.4, process's own loop 6.3. No single hot spot, as in 720p60-6.
+
+The game thread, though, was blocked on the stream's mutex at every end of frame:
+
+| Zone | reclaim_retired | retire_buffer | ms per frame |
+|---|---|---|---|
+| Outside Castle Town - West | 3.5 % | 6.0 % | ~1.6 |
+| Link's House | 4.4 % | 6.0 % | ~1.7 |
+| Hyrule Field | 9.4 % | 7.4 % | ~2.8 |
+
+(svcArbitrateLock under pthread_mutex_lock; percent of the main thread's samples.) The worker translated the game
+thread's live buffer with sBufferMutex held (process_to; only retired buffers were translated outside it, since step 2),
+and hand_over_frame takes that mutex twice (reclaim_retired, then retire_buffer): each time the game thread waited for
+the chunk the worker was in, up to everything published. That time is in frame_kinds' own time, not in any drain.
+
+Change (build 720p60-19), extern/aurora/lib/gx/fifo.cpp: the live buffer is translated outside the mutex too. What the
+worker reads is published: the game thread only appends past it (patch_u32 asserts so), a swap keeps it as a retired
+buffer freed only once sProcessed is past it, and a drain resets it only after the worker is past everything. The one
+thing that moves it is write_data_grow's realloc: the worker sets sLiveReading under the mutex and clears it before
+storing sProcessed; a grow holds the mutex (no new read starts) and waits for the current read to end (Dekker on
+sGrowWaiting, so the worker notifies only when a grow waits; grows are rare, buffers keep their size).
+
+Host test: fifo_double_buffer_test gains test_grow_while_reading (after init the buffer is 64 KiB; a slow command
+processor is still reading 32 KiB published when 80 KiB more are written, which reallocs twice). With the grow's wait
+removed, ThreadSanitizer reports a heap-use-after-free in it (the other tests did not catch it: checked); with it,
+all checks pass (14.2 M commands, 5502 frames), and perf-core, perf-tour, benchmark-report pass.
+
+Console run: one standard tour (no profiler, FPS counter off), compared with tour 150842 (720p60-18, same scene).
+Expected: the tick frames' own time down by about the wait (Hyrule Field 15.3 ms on 720p60-16), the 1 % lows up.
+
+### Step 13 result (build 720p60-19, 2026-12-07)
+
+Tour 153236 (log dusklight-20261207-163205.log, perf-lab-step13-fifo-unlock), standard, FPS counter off, scene pinned
+(12:00), against tour 150842 (720p60-18, same scene and ini). Main thread, ms:
+
+| Zone | 1 % low | p99 | tick frame (own) | interpolated (own) | tick frames > 16.7 ms | main work p50 |
+|---|---|---|---|---|---|---|
+| Outside Castle Town - West | 44.1 -> 51.2 | 20.9 -> 18.2 | 14.7 (12.2) -> 12.3 (9.7) | 7.4 (7.2) -> 5.9 (5.7) | 270 -> 39 | 7.9 -> 5.6 |
+| Ordon Village | 49.5 -> 55.0 | 19.6 -> 16.9 | 16.1 (14.5) -> 13.3 (11.9) | 8.3 (8.1) -> 6.5 (6.3) | 373 -> 17 | 9.5 -> 6.3 |
+| Link's House | 56.4 -> 59.2 | 17.4 -> 16.7 | 12.6 (7.9) -> 10.3 (5.6) | 4.6 (4.4) -> 4.0 (3.7) | 67 -> 4 | -- |
+| Hyrule Field | 39.5 -> 47.8 | 23.5 -> 19.6 | 16.8 (15.6) -> 13.5 (12.2) | 9.2 (9.0) -> 6.7 (6.4) | 285 -> 97 | 10.3 -> 6.6 |
+
+60.0 FPS in both. The game thread's own time drops by 2.3-3.4 ms on a tick frame and 0.7-2.6 ms on an interpolated
+one: the mutex wait the profile showed, on every frame (not only the tick frames). Hyrule Field: judder_pct
+4.95 -> 0.61, frames shown for two vblanks 8 -> 1. The worker's busy time rises 0.2-0.4 ms per frame (likely the two threads now running at the same time
+and sharing the memory bandwidth; not measured apart); the GPU is unchanged; input latency as before
+(means 10-17 ms). This also gives the game thread 2-3 ms of headroom per frame for the "same performance with fewer
+resources" phase (a lower CPU clock).
