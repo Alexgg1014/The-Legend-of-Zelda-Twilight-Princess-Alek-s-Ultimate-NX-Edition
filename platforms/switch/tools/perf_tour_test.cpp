@@ -317,6 +317,10 @@ void test_reports() {
     completed.zones[1].env.scene.mistFrames = 1798;
     completed.zones[1].env.scene.mistQuadsPerFrame = 24.0;
     completed.zones[1].uiLayerReusedFrames = 1700;
+    completed.zones[1].power.available = true;  // 720p60 step 14
+    completed.zones[1].power.samples = 120;
+    completed.zones[1].power.dischargeMw = 7350.4;
+    completed.zones[1].power.voltageV = 3.912;
     completed.totalSeconds = 205.0;
     const std::string json = pt::build_report(completed, pt::zones());
     std::ofstream("perf_tour_test.completed.json", std::ios::binary) << json;
@@ -327,6 +331,7 @@ void test_reports() {
     CHECK(contains(json, "\"config_json_written\": false"));
     CHECK(contains(json, "\"scene\": {") && contains(json, "\"daytime_hour\": 12") && contains(json, "\"mist_frames\": 1798") &&
           contains(json, "\"weather_pinned\": true") && contains(json, "\"ui_layer_reused_frames\": 1700"));
+    CHECK(contains(json, "\"power\": {") && contains(json, "\"discharge_mw\": 7350") && contains(json, "\"voltage_v\": 3.912"));
     const std::string summary = pt::summary_text(completed, pt::zones());
     CHECK(contains(summary, "Outside Castle Town - West (heavy)"));
     CHECK(contains(summary, "stalled then recovered"));

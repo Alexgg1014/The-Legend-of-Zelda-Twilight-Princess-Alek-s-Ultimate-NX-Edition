@@ -194,6 +194,14 @@ void write_zone(benchmark::JsonWriter& j, std::size_t index, const Zone& zone, c
     }
     j.integer("frames_with_ui_visible", static_cast<std::int64_t>(z.framesWithUiVisible));
     j.integer("ui_layer_reused_frames", static_cast<std::int64_t>(z.uiLayerReusedFrames));  // 720p60 step 12
+    j.begin_object("power");  // 720p60 step 14
+    j.boolean("available", z.power.available);
+    j.integer("samples", static_cast<std::int64_t>(z.power.samples));
+    j.num("discharge_mw", z.power.dischargeMw, 0);
+    j.num("current_ma", z.power.currentMa, 0);
+    j.num("voltage_v", z.power.voltageV, 3);
+    j.integer("charging_samples", static_cast<std::int64_t>(z.power.chargingSamples));
+    j.end_object();
     write_performance(j, z.frames);
     j.begin_object("cpu_zones_ms");
     j.str("note", "per-frame average and worst frame; Execute holds Painter, Actors and DrawRec as siblings");

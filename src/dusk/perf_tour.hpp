@@ -216,7 +216,16 @@ struct ZoneResult {
     std::string uniformMismatchSection;
     std::uint64_t framesWithEvent = 0;  ///< frames of the window with an event running
     std::uint64_t framesWithUiVisible = 0;
-    std::uint64_t uiLayerReusedFrames = 0;  ///< 720p60 step 12: async frames over a reused RmlUi layer (FPS counter)
+    std::uint64_t uiLayerReusedFrames = 0;
+    /// 720p60 step 14: the console's power draw over the window (battery fuel gauge, dusk/power_probe.hpp).
+    struct Power {
+        bool available = false;
+        std::uint64_t samples = 0;
+        double dischargeMw = 0.0;      ///< mean power drawn from the battery (0 while charging)
+        double currentMa = 0.0;        ///< mean current, as the gauge signs it (negative = discharging)
+        double voltageV = 0.0;         ///< mean cell voltage
+        std::uint64_t chargingSamples = 0;  ///< > 0: on the charger for part of the window (power not comparable)
+    } power;  ///< 720p60 step 12: async frames over a reused RmlUi layer (FPS counter)
     Interpolation interp;
     frame_kind_waits::Counters frameKinds;  ///< 720p60 step 0: over the measurement window
     Loading loading;

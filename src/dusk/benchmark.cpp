@@ -20,6 +20,7 @@
 #include "dusk/perf.hpp"
 #include "dusk/perf_profile_apply.hpp"
 #include "dusk/perf_tour.hpp"
+#include "dusk/power_probe.hpp"  // 720p60 step 14
 #include "dusk/profiler.hpp"
 #include "dusk/resolution_policy.hpp"
 #include "dusk/session_log.hpp"
@@ -254,6 +255,7 @@ struct Run {
     unsigned long long tourMistQuadsAtStart = 0;
     int tourRaincntAtStart = 0;
     std::uint64_t tourRmlReusedAtStart = 0;
+    power_probe::Sums tourPowerAtStart{};  // 720p60 step 14
     std::uint64_t tourProfiledFrames = 0;
 
     // H35: the saves block, held for the life of the run. end_run() releases it in order; if
@@ -1531,6 +1533,7 @@ void begin_tour_window() {
     r.tourMistQuadsAtStart = g_duskMistQuads;
     r.tourRaincntAtStart = g_env_light.raincnt;
     r.tourRmlReusedAtStart = aurora_rmlui_reused_frames();
+    r.tourPowerAtStart = power_probe::sums();
     r.dockedAtStart = perf::is_docked();
     r.flipAtStart = dualscreen::flipActive();
     r.modeChanged = false;
@@ -1602,6 +1605,19 @@ void end_tour_window(bool complete) {
     z.env.modeChangedDuringWindow = r.modeChanged;
     capture_scene(z.env.scene);  // 720p60 step 12
     z.uiLayerReusedFrames = aurora_rmlui_reused_frames() - r.tourRmlReusedAtStart;
+    {  // 720p60 step 14: the window's mean power draw
+        const power_probe::Sums now = power_probe::sums();
+        const auto& at = r.tourPowerAtStart;
+        z.power.available = power_probe::available();
+        z.power.samples = now.samples - at.samples;
+        z.power.chargingSamples = now.chargingSamples - at.chargingSamples;
+        if (z.power.samples > 0) {
+            const double n = static_cast<double>(z.power.samples);
+            z.power.dischargeMw = static_cast<double>(now.dischargeMicroWatts - at.dischargeMicroWatts) / n / 1000.0;
+            z.power.currentMa = static_cast<double>(now.microAmps - at.microAmps) / n / 1000.0;
+            z.power.voltageV = static_cast<double>(now.microVolts - at.microVolts) / n / 1e6;
+        }
+    }
     z.env.scene.raincntAtStart = r.tourRaincntAtStart;
     z.env.scene.mistFrames = g_duskMistFrames - r.tourMistFramesAtStart;
     z.env.scene.mistQuadsPerFrame = z.env.scene.mistFrames == 0 ? 0.0
@@ -2170,6 +2186,7 @@ bool start_tour(std::string& error) {
     // v1.1-perf-lab: tour_zones = extended, before the plan (it is built over these zones).
     perf_tour::set_extended(frame_telemetry::lab().tourExtended);
     pin_tour_scene();  // 720p60 step 12
+    power_probe::start();  // 720p60 step 14
     perf_tour::set_plan({}, "");
     if (const auto& spec = frame_telemetry::lab().tourMatrix; !spec.empty()) {
         std::string notes;

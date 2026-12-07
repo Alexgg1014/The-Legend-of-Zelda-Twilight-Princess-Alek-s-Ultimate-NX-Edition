@@ -893,3 +893,75 @@ one: the mutex wait the profile showed, on every frame (not only the tick frames
 and sharing the memory bandwidth; not measured apart); the GPU is unchanged; input latency as before
 (means 10-17 ms). This also gives the game thread 2-3 ms of headroom per frame for the "same performance with fewer
 resources" phase (a lower CPU clock).
+
+## Step 14: lower clocks, measured in frame rate and in power (build 720p60-20, 2026-12-07)
+
+Headroom on 720p60-19 at 1785 / 460 / 1600 (tour 153236, standard): the game thread's own time is 12.2 ms on Hyrule
+Field's tick frames and 6.4 ms on its interpolated ones (two frames: 18.6 ms of 33.3); the FIFO worker is busy
+8.5 ms + 3.4 ms of jobs (of which 3.2 ms staging, a sleep) per frame; the GPU frame means 10.1-12.2 ms (utilisation
+60-73 %; Outside Castle Town W p90 18.1 ms). If the CPU-side work scales with the CPU clock, 1428 MHz (-20 %) gives
+about 15.3 + 8.0 ms on Hyrule's two frames and the worker about 10.6 ms + jobs: inside the budget. 384 MHz on the GPU
+(-17 %) gives about 12-14.6 ms means: inside, with the Outside Castle Town tail to watch.
+
+The game does not set the clocks (gpu_boost asks only for the official configurations, and steps aside when an
+overclock tool owns them): each setting is set by hand in Horizon OC, and the tour records the clocks per zone.
+
+To compare settings in battery as well as in frame rate, each tour zone now reports the power draw:
+- src/dusk/power_probe.{hpp,cpp} (new, Switch): a background thread reads the battery fuel gauge (MAX17050 over I2C,
+  libnx i2c: AvgCurrent 0x0B, 312.5 uA per LSB with the 5 mOhm sense resistor; AvgVCell 0x19, 78.125 uV per LSB) every
+  250 ms and keeps running sums (discharge power, current, voltage, samples, samples while charging). Started by the
+  first tour (benchmark.cpp); without the i2c service it logs once and the zones say available = false.
+- perf_tour: `power` per zone (available, samples, discharge_mw, current_ma, voltage_v, charging_samples); the window's
+  difference of the sums. perf_tour_test checks the block.
+
+Runs, one standard tour each, on battery: A 1785 / 460 / 1600 (reference), B 1428 / 460 / 1600, C 1428 / 384 / 1600.
+
+### Build 720p60-20 crashed on Run Performance Tour; 720p60-21 fixes it (2026-12-07)
+
+The first tour start crashed (Atmosphère report 01796669486, User Break, session log 20261207-195012:
+"std::terminate ... no active exception"). The stack is `power_probe::start` → `std::thread::~thread` →
+`std::terminate`: the probe's `std::thread(...).detach()` left the thread joinable when it was destroyed. The probe now
+uses a libnx thread (`threadCreate`, 32 KiB stack, priority 0x3B, any core), like the log flusher and the sampler, and
+logs a warning instead of stopping if the thread cannot be created or started. Host tests test-perf-tour and
+test-perf-core pass. The crash reports, the session logs and the 720p60-20 ELF are kept in
+`measurements/perf-lab-step14-clocks/crash/`.
+
+### Step 14 result (build 720p60-21, 2026-12-07): five tours in one session
+
+One game session (log 20261207-195738), five standard tours, on battery. Clocks set by hand in Horizon OC between tours;
+every zone of every tour reports the clocks it ran at. Files in `measurements/perf-lab-step14-clocks/`.
+
+| Tour | CPU/GPU/EMC | FPS (lowest zone) | 1 % low OCT-W / Ordon / Link's House / Hyrule | judder max | GPU mean (ms) | power, mean of zones |
+|---|---|---|---|---|---|---|
+| 185842 A | 1785/460/1600 | 60.0 | 51.8 / 56.1 / 59.4 / 46.7 | 0.6 % | 10.3–12.2 | 6835 mW |
+| 190216 B | 1428/460/1600 | 60.0 | 46.3 / 54.7 / 57.7 / 46.0 | 0.6 % | 10.1–11.7 | 6509 mW (−326, −4.8 %) |
+| 190550 C | 1428/384/1600 | 60.0 | 41.1 / 55.7 / 53.9 / 45.1 | 4.1 % (OCT-W) | 12.1–13.4 | 6589 mW (−246) |
+| 190955 stock | 1020/307/1331 | 51.8 (Hyrule) | 29.1 / 40.7 / 29.5 / 22.9 | 62.6 % | 14.6–16.8 | 6170 mW (−665, −9.7 %) |
+| 191412 A again | 1785/460/1600 | 60.0 | 31.7 / 25.8 / 32.9 / 26.0 | 96.4 % | 16.0–16.4 | 6957 mW — not valid, see below |
+
+Findings:
+
+- **CPU 1785 → 1428 MHz (B)** keeps 60 FPS in every zone with judder ≤ 0.6 %. It costs 1 % low on Outside Castle Town W
+  (51.8 → 46.3) and little elsewhere. Game thread tick own time rises about 1.2–1.8 ms, the FIFO worker 0.9–1.8 ms,
+  close to the projection. It saves 0.33 W, about 5 % of the battery draw.
+- **GPU 460 → 384 MHz (C)** raises the GPU frame by 1.5–2 ms as projected, and Outside Castle Town W starts to show
+  it (1 % low 41.1, judder 4.1 %, p99 23 ms). It saves nothing measurable: C drew 80 mW more than B, inside the noise
+  between tours (C ran later, warmer, on a lower battery voltage). 460 MHz stays.
+- **Whole-console draw is about 6.2–7 W in every setting.** Going all the way down to stock clocks saves 0.67 W
+  (−9.7 %); the screen and the rest of the console dominate. Clock reductions buy battery life in single-digit
+  percentages.
+- **Stock clocks (1020/307/1331)** do not hold 60: Hyrule Field 51.8 FPS, judder 50–63 % in three zones; game thread
+  tick own 18.8 ms, FIFO worker 14.3 ms per frame, GPU 14.6–16.8 ms. Both the CPU side and the GPU side need to
+  shrink for players who do not overclock.
+- `charging_samples` is 0–3 of about 117 per zone: isolated positive readings of the average current, not charging.
+
+**The fifth tour (A again) is not a clock result.** Same clocks as the first tour, but the GPU frame reads 16.0–16.4 ms
+in every zone, judder 71–96 % and 1 % low 26–33. The deko log shows why: from the window in which the clocks were
+raised back from stock (t = 960 s), `acquire` per present went from 0.2–0.5 ms to 6–14 ms and stayed there for the
+whole tour, while `record` shrank. The frame waits for a swapchain image, and the GPU time, measured from the start
+to the end of the frame's commands, includes that wait. The presentation fell into a state where each frame waits on
+the display, after the EMC went 1600 → 1331 → 1600 and the frame rate had dropped below 60 at stock clocks. Which of
+the two caused it is not established. A game restart is enough to clear it; the tour does not detect it yet.
+
+**Decision (2026-12-07):** 1428/460/1600 becomes the reference clock setting, with the same goal (720p, 60 FPS in
+every zone of the tour, handheld). Later steps compare against tour 190216 (B) and are measured at these clocks.
