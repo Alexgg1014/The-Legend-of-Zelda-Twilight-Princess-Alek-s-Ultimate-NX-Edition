@@ -22,8 +22,10 @@ std::atomic<std::uint64_t> g_charging{0};
 #ifdef __SWITCH__
 constexpr borealis::Log Log{"dusk::power"};
 
-// MAX17050 registers (datasheet): AvgCurrent 0x0B (signed, 1.5625 uV / Rsense per LSB; the Switch's sense resistor is
-// 5 mOhm, so 312.5 uA per LSB; positive = charging), AvgVCell 0x19 (78.125 uV per LSB).
+// MAX17050 registers (datasheet): AvgCurrent 0x0B (signed, 1.5625 uV / (Rsense x CGain) per LSB; the Switch's sense
+// resistor is 5 mOhm and its board current gain 2, as in Hekate's and Status Monitor's max17050.h, so 156.25 uA per
+// LSB; positive = charging), AvgVCell 0x19 (78.125 uV per LSB). 720p60 step 17: builds 720p60-20 to -23 left the gain
+// out and reported current and power twice too high.
 constexpr std::uint8_t kAvgCurrent = 0x0B;
 constexpr std::uint8_t kAvgVCell = 0x19;
 
@@ -54,7 +56,7 @@ void sample_loop(void*) {
     while (true) {
         std::uint16_t rawI = 0, rawV = 0;
         if (read_reg(s, kAvgCurrent, rawI) && read_reg(s, kAvgVCell, rawV)) {
-            const std::int64_t ua = static_cast<std::int64_t>(static_cast<std::int16_t>(rawI)) * 3125 / 10;
+            const std::int64_t ua = static_cast<std::int64_t>(static_cast<std::int16_t>(rawI)) * 15625 / 100;
             const std::int64_t uv = static_cast<std::int64_t>(rawV) * 78125 / 1000;
             const std::int64_t dischargeUw = ua < 0 ? (-ua) * uv / 1000000 : 0;
             g_ua.fetch_add(ua, std::memory_order_relaxed);

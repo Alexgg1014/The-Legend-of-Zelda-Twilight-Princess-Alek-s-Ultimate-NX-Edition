@@ -1090,3 +1090,26 @@ Same clocks (1428/460/1600 in every zone), same scene (12:00, clear), grass_bloc
   session's log starts (11:06:56 UTC): a launch that stopped in the homebrew loader before the game wrote a log.
 
 Visual check (2026-12-08): the grass and flowers look the same as before with grass_block = 1.
+
+## Step 17 (correction, 2026-12-08): the power probe reported twice the real current and power
+
+Compared with Tears of the Kingdom read with Status Monitor (4.8–5.2 W in Ultracam's heaviest benchmark zones at
+1224/537/2133, 50 % brightness, the same for both games), our tours' 6.2–7 W looked too high. Status Monitor's
+`include/max17050.h` (and Hekate's) scales the current by 1.5625 / (5 mOhm x CGain 2), 156.25 µA per LSB: the
+board's current gain of 2 that `power_probe.cpp` left out. Voltage scales agree (78.125 µV per LSB). Every
+`current_ma` and `discharge_mw` in the tours of builds 720p60-20 to -23 is twice the real value; divide by 2.
+
+| Tour | Clocks | Reported mean | Real mean |
+|---|---|---|---|
+| 185842 A | 1785/460/1600 | 6835 mW | **3.42 W** |
+| 190216 B | 1428/460/1600 | 6509 mW | **3.25 W** |
+| 190550 C | 1428/384/1600 | 6589 mW | **3.29 W** |
+| 190955 stock | 1020/307/1331 | 6170 mW | **3.08 W** |
+| 110718 (steps 15+16) | 1428/460/1600 | 6507 mW | **3.25 W** |
+
+So Twilight Princess at the reference clocks draws about 3.25 W in handheld at 50 % brightness (about 1.6 W less
+than Tears of the Kingdom's heaviest zones), and the clock savings are half what step 14 said: 1785 → 1428 MHz
+saves about 0.16 W (−4.8 %, the percentage is unchanged), everything down to stock about 0.34 W. The probe is
+fixed (`* 15625 / 100`); tours from build 720p60-24 on report real values.
+
+Confirmed on the console (2026-12-08): Status Monitor reads about 3.2–3.5 W at the tour's Hyrule Field point (1428/460/1600, 50 % brightness, build 720p60-23), the probe's figures divided by 2.
