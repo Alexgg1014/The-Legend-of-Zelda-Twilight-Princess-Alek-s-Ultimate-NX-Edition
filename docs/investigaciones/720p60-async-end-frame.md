@@ -965,3 +965,128 @@ the two caused it is not established. A game restart is enough to clear it; the 
 
 **Decision (2026-12-07):** 1428/460/1600 becomes the reference clock setting, with the same goal (720p, 60 FPS in
 every zone of the tour, handheld). Later steps compare against tour 190216 (B) and are measured at these clocks.
+
+## Step 15: the FIFO worker no longer waits for the render worker to be scheduled when it pushes a pass (build 720p60-22, 2026-12-07)
+
+### What the profile says about the worker's cost per draw
+
+Step 13's FIFO worker profile (Hyrule Field, 1785 MHz) is flat. About half the worker's samples are waits: 30 % idle
+(waiting for the stream), 20 % in `acquire_mapped_staging_buffer` sleeping until the GPU frees a staging slot. That
+sleep is the frame's back-pressure (the CPU is ahead of the display), not a cost to remove. The other half is spread:
+stream decoding (`process`, `handle_bp`, `handle_xf`, `copy_xf_data` and the register handlers) about 15 %;
+`push_gx_draw` about 17 % inclusive, of which uniforms 4.3 %, pipeline refresh 5.3 %, bind groups 1.7 %;
+`memmove` 6 % (vertex and index data copied from the stream into staging, GX arrays into storage). No single function
+is above 6.3 %.
+
+One item is a wait that should not be there: 2.43 % of the worker's samples are `svcArbitrateLock` under
+`pthread_mutex_lock` in `render_worker::BoundedQueue::push`, about 0.4 ms per frame, about 14 µs per pushed pass. The
+render worker sleeps in `pop_for` on a condition variable tied to the queue's mutex. On Horizon a woken condvar
+waiter is given its mutex by the kernel before it runs, so the FIFO worker's next push found the mutex owned by a
+thread that had not been scheduled yet, and waited until it was.
+
+### The change (Aurora `lib/gfx/render_worker.cpp/.hpp`)
+
+- The consumer sleeps on its own mutex and condition variable (`m_wakeMutex`, `m_wake`), never on the queue's mutex.
+  A push counts itself in `m_seq` and wakes the consumer only if it is asleep (`m_sleeping`, exchanged to false, so
+  only the first push after it fell asleep takes `m_wakeMutex`). The consumer stores `m_sleeping` then reads
+  `m_seq`, the producer adds to `m_seq` then exchanges `m_sleeping`, all sequentially consistent: either the
+  consumer sees the push and does not sleep, or the producer sees it asleep and wakes it.
+- A push no longer makes a `notify_one` system call when the consumer is busy; a pop notifies `m_notFull` only when
+  a producer waits on a full queue (`m_fullWaiters`), instead of on every pop.
+- `close` moves `m_seq` and wakes the consumer; `pop_for` keeps its timeout (the 1 ms idle pump) as a deadline.
+
+Test: `platforms/switch/tools/test-render-worker-queue.sh` builds `render_worker_queue_test.cpp` against the real
+`render_worker.cpp`, under ThreadSanitizer: three producers through a 16-item queue (every item once, in order per
+producer), the timeout, a sleeping consumer woken by a push and by `close`, a producer blocked on a full queue
+released by `close`, `reset`. It passes. It caught a hang in a first version that notified `m_notFull` only on the
+pop that left a full queue: with two producers waiting, the second could wait forever. A mutation that removes the
+wake-up makes two checks fail.
+
+### Measurement
+
+One standard tour at 1428/460/1600, compared with step 14's tour B (190216): FIFO worker busy time and drawdone
+wait per zone, 1 % low, judder, power. Expected: worker busy down by up to about 0.4 ms per frame where many passes
+are pushed; nothing else changes.
+
+### Step 15 and 15b runs (2026-12-08): build 720p60-22 not run; game thread profiled at 1428/384/1600
+
+Both tours ran build 720p60-21 (the 720p60-22 NRO was not copied) and both used the step 15b ini (profiling on).
+Tour 101815 ran at 1020/307/1331 (stock), tour 102422 at 1428/384/1600 (GPU 384, not the reference 460). The
+profile files are named per session from 0, so the second session overwrote the stock profiles. What is left
+(`measurements/perf-lab-step15b-stock-profile/profils-1428-384-1600/`): the game thread and FIFO worker at
+1428/384/1600, Outside Castle Town W (profile 0) and Link's House (profile 2). Step 15 is still to be measured.
+
+**Game thread, share of its active samples** (waits removed: 68 % of the samples at Link's House, 45 % at Outside
+Castle Town W):
+
+| Category | OCT-W | Link's House | Main items |
+|---|---|---|---|
+| GX API called by the game (Aurora's `GX*`, J3D's `J3DGD*`) | 27.7 % | 25.0 % | GXPosition3f32, GXCmd1u32, GXTexCoord1x8, GXColor4u8, GXNormal1x8, GXLoadTexObj, GXSetArray |
+| Game logic and the rest | 14.3 % | 11.3 % | dGrass_packet_c::draw (self), actor search, animation keys |
+| Interpolation (`dusk::interp`) | 13.3 % | 6.4 % | interpolate_replacements, lookup_concat_replacement, particle::present, ModelBindings apply/capture |
+| J3D models | 10.1 % | 12.5 % | J3DMatPacket::draw, calcWeightEnvelopeMtx, J3DMaterial::diff |
+| Matrix maths | 6.4 % | 4.9 % | C_MTXConcat, C_MTXMultVec, C_MTXCopy |
+| mem* | 5.1 % | 8.8 % | memmove from J3DShape::drawFast (display lists copied into the stream) |
+| 2D interface | 4.3 % | 8.1 % | J2DPane::draw, J2DTevBlock2::setGX |
+| Aurora FIFO (publish, wake) | 2.6 % | 3.5 % | wake_worker, publish |
+| Collision, particles, allocation | 4.2 % | 5.5 % | |
+
+Two corrections to what step 15's plan assumed. Aurora's GX API is a quarter of the game thread's work, not a few
+percent: step 13's profile hid it under the stream-mutex waits fixed since. And one game function stands out:
+`dGrass_packet_c::draw` is 7.5 % of all samples at Outside Castle Town W inclusive (about 14 % of the game thread's
+work), drawing grass one vertex attribute per GX call (GXPosition3f32, GXColor4u8, GXTexCoord1x8, GXNormal1x8,
+each an out-of-line call into the FIFO writer); flowers (`dFlower_packet_c::draw`) another 1.2 %.
+
+Candidates, by expected gain and risk: (1) grass and flowers written as whole vertex blocks instead of one call per
+attribute; (2) the GX immediate-mode writers made inline; (3) interpolation (13 % at OCT-W, our code); (4) the
+display list copy in J3DShape::drawFast.
+
+## Step 16: grass and flowers sent as one block of vertex bytes per blade (build 720p60-23, 2026-12-08)
+
+The batched grass path (`d_grass.inc`, `blade_emit`) already draws a room's blades in one `GXBegin`/`GXEnd`, but
+still sends every vertex with four GX calls (GXPosition3f32, GXNormal1x8, GXColor4u8, GXTexCoord1x8), each an
+out-of-line call into Aurora's FIFO writer with its own capacity check; flowers (`d_flower.inc`, `flower_emit`) with
+five. At Outside Castle Town W (720p60-21, 1428 MHz) `dGrass_packet_c::draw` was 7.5 % of the game thread's samples.
+
+Change:
+
+- Aurora: `GXVertexBlock(const void*, u32)` (`include/dolphin/gx/GXVert.h`, `lib/dolphin/gx/GXVert.cpp`) appends
+  vertex bytes already in the stream's encoding in one `fifo::write_data`.
+- Game: `include/helpers/batch.hpp` gains the encoders (`put_pos3f32`: three big-endian f32, as GXPosition3f32
+  writes them; `put_u8`, `put_rgba8`). `blade_emit` and `flower_emit` encode a whole blade (at most 192 vertices,
+  18 or 19 bytes each) on the stack and send it with one `GXVertexBlock`: the same bytes in the same order.
+  The actor units are built with `-fno-inline-small-functions -fno-inline-functions`; the encoders are still inlined
+  (no out-of-line `batch::put_*` in the ELF).
+- perf-lab `grass_block = 1 | 0` (default 1, `g_duskGrassBlock`, can change while the game runs): 0 goes back to
+  the per-attribute calls, so a visual difference can be checked without a rebuild. perf_core_test covers the key.
+
+Also in this build: profiles are named `profile-<session start>-<zone>-<n>.txt` (`src/dusk/sampler.cpp`), so a
+later session no longer overwrites an earlier one's (what lost the step 15b stock profiles).
+
+Measurement: one standard tour at 1428/460/1600 with build 720p60-23, which also carries step 15, compared with
+step 14's tour B (190216). Expected: game thread own time down at Outside Castle Town W and Hyrule Field (grass);
+FIFO worker unchanged or slightly down (step 15); the grass and flowers look as before.
+
+### Steps 15 + 16 result (build 720p60-23, 2026-12-08): tour 110718 against step 14's tour B (190216)
+
+Same clocks (1428/460/1600 in every zone), same scene (12:00, clear), grass_block = 1, on battery.
+
+| Zone | 1 % low | judder | tick own (ms) | interpolated own (ms) | FIFO worker busy (ms) | GPU (ms) | power (mW) |
+|---|---|---|---|---|---|---|---|
+| Outside Castle Town W | 46.3 → 51.7 | 0.61 → 0.06 % | 11.75 → 10.82 | 7.27 → 5.90 | 8.56 → 8.63 | 11.2 → 12.2 | 6492 → 6498 |
+| Ordon Village | 54.7 → 55.8 | 0 → 0 | 13.78 → 12.44 | 7.92 → 6.40 | 9.19 → 9.29 | 10.1 → 10.3 | 6324 → 6307 |
+| Link's House | 57.7 → 58.9 | 0 → 0 | 6.38 → 6.46 | 4.19 → 4.14 | 6.27 → 6.27 | 11.7 → 11.7 | 6589 → 6470 |
+| Hyrule Field | 46.0 → 46.3 | 0.61 → 0.78 % | 14.22 → 14.14 | 7.43 → 7.58 | 10.32 → 10.12 | 11.1 → 11.1 | 6630 → 6754 |
+
+- **Step 16 (grass):** the game thread's own time drops where the tour's camera sees grass: Outside Castle Town W
+  −0.93 ms per tick frame and −1.37 ms per interpolated frame, Ordon −1.34 and −1.52 ms. Outside Castle Town W's
+  1 % low goes from 46.3 to 51.7 and its judder from 0.61 % to 0.06 %. Link's House (no grass) does not move: the
+  control. Hyrule Field does not move either: its tour point sees little or no dGrass grass.
+- **Step 15 (queue):** the FIFO worker's busy time does not move beyond the noise (+0.07, +0.10, 0, −0.20 ms). The
+  0.4 ms per frame of lock wait the step 13 profile showed at 1785 MHz is not visible in this measure.
+- GPU and power are within the spread between tours (Outside Castle Town W's GPU mean was 12.2 ms at 1785/460 in
+  step 14's tour A and 11.2 ms in tour B).
+- An Atmosphère report (01796727951, User Break in hbl, result 0) is dated 11:05:51 UTC, one minute before this
+  session's log starts (11:06:56 UTC): a launch that stopped in the homebrew loader before the game wrote a log.
+
+Visual check (2026-12-08): the grass and flowers look the same as before with grass_block = 1.

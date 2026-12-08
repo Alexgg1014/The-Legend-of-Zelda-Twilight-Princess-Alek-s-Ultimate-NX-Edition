@@ -32,6 +32,7 @@ extern bool g_duskModLibCache;      // mods/loader/natives.cpp (V1-rc19)
 extern bool g_duskHookVerify;       // mods/svc/hook.cpp (V1-PGO)
 extern bool g_duskHudCullAlpha0;    // libs/JSystem/src/J2DGraph/J2DPane.cpp (V1-rc10)
 extern bool g_duskGpuGroups;        // m_Do/m_Do_graphic.cpp, read by GX_DEBUG_GROUP (720p60 step 7)
+extern int g_duskGrassBlock;        // d/actor/d_grass.inc, read by blade_emit and flower_emit (720p60 step 16)
 extern int g_duskMistScale;         // d/d_kankyo_rain.cpp, read by drawCloudShadow (720p60 step 9)
 extern bool g_duskDbgNoRealShadow;  // src/d/d_drawlist.cpp (V1-rc12)
 extern bool g_duskMallinfoGuardWarmupOnly;  // session_log.cpp (v1.1-perf-lab)
@@ -134,6 +135,7 @@ void load_lab_options() {
     g_duskHudCullAlpha0 = g_lab.hudCullAlpha0;  // V1-rc10
     g_duskGpuGroups = g_lab.gpuGroups;          // 720p60 step 7
     g_duskMistScale = static_cast<int>(g_lab.mistScale);  // 720p60 step 9
+    g_duskGrassBlock = g_lab.grassBlock ? 1 : 0;         // 720p60 step 16
     aurora_debug_set_flags(g_lab.debugFlags);    // V1-rc12: black-ground bisect
     aurora_shader_set_warmup_keep_all(g_lab.warmupKeepAll ? 1u : 0u);  // V1-rc12: warmup memory
     sampler::start_if_enabled();                                        // V1-rc12: profile_main (off: returns)
@@ -180,7 +182,7 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
     static constexpr std::string_view kRuntime[] = {
         "hud_fast", "minimap_pan", "swap_interval", "fifo_fast", "warmup_fade_boost", "arg_shield",
         "hud_cull_alpha0", "hook_fast", "vsync_relaxed", "mallinfo_guard", "audio_core", "gpu_level",
-        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict", "end_frame_mode", "mist_scale", "end_frame_slack", "frame_limiter"};
+        "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict", "end_frame_mode", "mist_scale", "end_frame_slack", "frame_limiter", "grass_block"};
     bool runtime = false;
     for (const auto k : kRuntime) {
         runtime = runtime || k == key;
@@ -230,6 +232,9 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
         g_lab.frameLimiterGrid = parsed.frameLimiterGrid;  // 720p60 step 11: m_Do_main.cpp reads it every frame
     } else if (key == "end_frame_slack") {
         g_lab.endFrameSlack = parsed.endFrameSlack;  // 720p60 step 10: m_Do_main.cpp reads it every frame
+    } else if (key == "grass_block") {
+        g_lab.grassBlock = parsed.grassBlock;  // 720p60 step 16: the grass and flower packets read it on their next draw
+        g_duskGrassBlock = g_lab.grassBlock ? 1 : 0;
     } else if (key == "mist_scale") {
         g_lab.mistScale = parsed.mistScale;  // 720p60 step 9: drawCloudShadow reads it on its next frame
         g_duskMistScale = static_cast<int>(g_lab.mistScale);
@@ -262,6 +267,7 @@ void restore_lab(const perf::LabOptions& saved) {
     g_lab = saved;
     g_duskGpuGroups = g_lab.gpuGroups;  // 720p60 step 7
     g_duskMistScale = static_cast<int>(g_lab.mistScale);  // 720p60 step 9
+    g_duskGrassBlock = g_lab.grassBlock ? 1 : 0;         // 720p60 step 16
     apply_fast_paths();  // v1.1-perf-lab-3
     aurora_gx_set_fifo_fast(g_lab.fifoFast);
     g_duskWarmupFadeBoost = g_lab.warmupFadeBoost;

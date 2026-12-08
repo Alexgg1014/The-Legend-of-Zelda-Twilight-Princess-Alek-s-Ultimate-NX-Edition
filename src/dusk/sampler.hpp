@@ -6,7 +6,7 @@
 // thread's stack), and lets it go again. Nothing allocates, logs or locks while the main thread is paused, so it cannot
 // deadlock on a lock the game holds. Windows: every Performance Tour zone's measurement (zone_begin / zone_end), and
 // once profile_delay_s after boot for profile_seconds. Each window writes
-// sdmc:/switch/dusklight/cache/logs/profile-<zone>-<n>.txt; platforms/switch/tools/profile_report.py symbolizes it
+// sdmc:/switch/dusklight/cache/logs/profile-<session start, YYYYMMDD-HHMMSS>-<zone>-<n>.txt; platforms/switch/tools/profile_report.py symbolizes it
 // against the ELF (top functions, top call stacks).
 //
 // Off: no thread, no buffer; zone_begin / zone_end return at once (one bool, per tour zone, never per frame).

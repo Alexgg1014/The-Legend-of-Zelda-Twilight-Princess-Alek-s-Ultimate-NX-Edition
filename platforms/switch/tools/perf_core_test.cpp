@@ -176,6 +176,11 @@ static void test_options() {
           !parse_lab_options("end_frame_slack = 3\n").unknown.empty());
     CHECK(describe(parse_lab_options("")).find("end_frame_slack=interp") != std::string::npos);
     CHECK(describe(parse_lab_options("end_frame_slack=1\n")).find("end_frame_slack=1") != std::string::npos);
+    // 720p60 step 16: grass_block 1 | 0, 1 by default, others refused, in the description
+    CHECK(parse_lab_options("").grassBlock && !parse_lab_options("grass_block = 0\n").grassBlock &&
+          parse_lab_options("grass_block = 1\n").grassBlock);
+    CHECK(parse_lab_options("grass_block = 2\n").grassBlock && !parse_lab_options("grass_block = 2\n").unknown.empty());
+    CHECK(describe(parse_lab_options("grass_block = 0\n")).find("grass_block=0") != std::string::npos);
     // 720p60 step 11: frame_limiter grid | relative, grid by default, others refused
     CHECK(parse_lab_options("").frameLimiterGrid && !parse_lab_options("frame_limiter = relative\n").frameLimiterGrid &&
           parse_lab_options("frame_limiter = grid\n").frameLimiterGrid);

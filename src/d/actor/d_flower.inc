@@ -852,6 +852,23 @@ static GXColor hana01_amb_color(int idx, const dKy_tevstr_c* tevstr) {
 }
 
 static void flower_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos, GXColor amb) {
+    if (g_duskGrassBlock != 0) {  // aleks2 (720p60 step 16): see blade_emit in d_grass.inc
+        // position (3 big-endian f32), normal index, CLR0 index, CLR1 (RGBA8), texcoord index
+        constexpr u32 kVtxBytes = 12 + 1 + 1 + 4 + 1;
+        u8 block[batch::LeafTemplate::kMaxVtx * kVtxBytes];
+        u8* o = block;
+        for (u32 i = 0; i < tpl.vtxCount; i++) {
+            const batch::LeafTemplate::Vtx& v = tpl.vtx[i];
+            const Vec& p = xformedPos[v.pos];
+            o = batch::put_pos3f32(o, p.x, p.y, p.z);
+            o = batch::put_u8(o, v.nrm);
+            o = batch::put_u8(o, v.clr);
+            o = batch::put_rgba8(o, amb.r, amb.g, amb.b, amb.a);
+            o = batch::put_u8(o, v.tex);
+        }
+        GXVertexBlock(block, static_cast<u32>(o - block));
+        return;
+    }
     for (u32 i = 0; i < tpl.vtxCount; i++) {
         const batch::LeafTemplate::Vtx& v = tpl.vtx[i];
         const Vec& p = xformedPos[v.pos];

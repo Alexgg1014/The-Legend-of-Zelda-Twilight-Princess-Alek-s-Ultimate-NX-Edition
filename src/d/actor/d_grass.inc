@@ -693,8 +693,30 @@ static GXColor blade_amb_color(const dGrass_data_c* blade, const dKy_tevstr_c* t
     return amb;
 }
 
+// aleks2 (720p60 step 16): perf-lab grass_block (dusk/perf_core.hpp), 1 by default: grass and flowers send each blade
+// as one block of vertex bytes (GXVertexBlock) instead of one GX call per attribute per vertex. The 720p60-21 profile
+// at 1428 MHz had dGrass_packet_c::draw at 7.5 % of the game thread's samples in Outside Castle Town W, most of it
+// in those calls.
+int g_duskGrassBlock = 1;
+
 static void blade_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos,
                              const GXColor* colors, GXColor amb) {
+    if (g_duskGrassBlock != 0) {
+        // the same bytes as the calls below: position (3 big-endian f32), normal index, colour (RGBA8), texcoord index
+        constexpr u32 kVtxBytes = 12 + 1 + 4 + 1;
+        u8 block[batch::LeafTemplate::kMaxVtx * kVtxBytes];
+        u8* o = block;
+        for (u32 i = 0; i < tpl.vtxCount; i++) {
+            const batch::LeafTemplate::Vtx& v = tpl.vtx[i];
+            const Vec& p = xformedPos[v.pos];
+            o = batch::put_pos3f32(o, p.x, p.y, p.z);
+            o = batch::put_u8(o, v.nrm);
+            o = batch::put_rgba8(o, amb.r, amb.g, amb.b, colors[v.clr].a);
+            o = batch::put_u8(o, v.tex);
+        }
+        GXVertexBlock(block, static_cast<u32>(o - block));
+        return;
+    }
     for (u32 i = 0; i < tpl.vtxCount; i++) {
         const batch::LeafTemplate::Vtx& v = tpl.vtx[i];
         const Vec& p = xformedPos[v.pos];

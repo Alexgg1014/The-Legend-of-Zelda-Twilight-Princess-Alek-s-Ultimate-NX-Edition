@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 extern "C" char _start[];  // the NRO's first byte: addresses in the profile are written with this base
@@ -53,6 +54,9 @@ std::atomic<bool> g_endRequest{false};
 char g_zone[48] = "free";
 double g_seconds = 30.0, g_delay = 90.0;
 unsigned g_files = 0;
+// 720p60 step 16: the session's start time in every profile's name. With <n> alone, counted from 0 each session, the
+// step 15b stock profiles were overwritten by the next session's.
+char g_session[20] = "session";
 
 double seconds_since(u64 tick) {
     return static_cast<double>(armTicksToNs(armGetSystemTick() - tick)) * 1e-9;
@@ -129,7 +133,8 @@ void write_window() {
         }
     }
     char path[160];
-    std::snprintf(path, sizeof path, "sdmc:/switch/dusklight/cache/logs/profile-%s-%u.txt", zone, g_files++);
+    std::snprintf(path, sizeof path, "sdmc:/switch/dusklight/cache/logs/profile-%s-%s-%u.txt", g_session, zone,
+                  g_files++);
     if (std::FILE* f = std::fopen(path, "w")) {
         std::fprintf(f,
             "# dusklight sampler v3: build %s, NRO base 0x%llx, interval ~1 ms, %zu samples, zone %s\n"
@@ -195,6 +200,11 @@ void start_if_enabled() {
     const auto& lab = frame_telemetry::lab();
     if (g_started || !lab.profileMain) {
         return;
+    }
+    if (const std::time_t now = std::time(nullptr); now > 0) {
+        if (const std::tm* local = std::localtime(&now)) {
+            std::strftime(g_session, sizeof g_session, "%Y%m%d-%H%M%S", local);
+        }
     }
     if (!envIsSyscallHinted(0x32) || !envIsSyscallHinted(0x33)) {
         Log.warn("profile_main: svcSetThreadActivity / svcGetThreadContext3 not permitted; profiler off");
