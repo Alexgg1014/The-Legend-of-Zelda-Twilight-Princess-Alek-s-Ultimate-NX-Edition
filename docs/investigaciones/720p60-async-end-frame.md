@@ -1113,3 +1113,87 @@ saves about 0.16 W (−4.8 %, the percentage is unchanged), everything down to s
 fixed (`* 15625 / 100`); tours from build 720p60-24 on report real values.
 
 Confirmed on the console (2026-12-08): Status Monitor reads about 3.2–3.5 W at the tour's Hyrule Field point (1428/460/1600, 50 % brightness, build 720p60-23), the probe's figures divided by 2.
+
+## Step 18: every tour zone profiled, at stock clocks (build 720p60-24, 2026-12-08)
+
+Every profiled tour so far had real profiles for zones 0 and 2 only (Outside Castle Town W, Link's House); zones 1
+and 3 (Ordon, Hyrule Field) came out with 2 samples. The sampler thread wrote a zone's window to the card as soon as
+the zone ended, about 59 000 lines with small writes, which took longer than the next zone's 30 s window, and it
+does not sample while it writes. `src/dusk/sampler.cpp` now keeps each zone's samples in memory (about 2.4 MB per
+zone) and writes them all when the run ends (`sampler::flush_windows`, called by `begin_restore` in
+`benchmark.cpp`), through a 1 MiB stdio buffer. The free-run window is still written at once.
+
+Measurement: one profiled standard tour at 1020/307/1331 with build 720p60-24 (which also has the probe fix):
+the game thread and the FIFO worker per zone, Hyrule Field included, to rank what to change for stock clocks.
+
+### Step 18 result (build 720p60-24, 2026-12-08): the four zones profiled at stock clocks
+
+Tour 125004 at 1020/307/1331 (every zone), profiling on (its FPS are not to be compared), power with the fixed probe
+2.93–3.04 W. All four profiles are complete (58 570–58 840 samples each): the deferred write works. Files in
+`measurements/perf-lab-step18-stock-profile/` (profiles, `reports/`, `nm-720p60-24.txt`).
+
+| Zone | tick own (ms) | interpolated own (ms) | FIFO worker busy (ms) | GPU (ms) |
+|---|---|---|---|---|
+| Outside Castle Town W | 14.59 | 7.78 | 11.89 | 17.6 |
+| Ordon Village | 17.18 | 8.95 | 12.94 | 14.6 |
+| Link's House | 8.74 | 5.52 | 9.02 | 16.8 |
+| Hyrule Field | 18.52 | 9.63 | 14.60 | 15.6 |
+
+**Game thread, share of its active samples** (`tools/cat_main.py`):
+
+| Category | OCT-W | Ordon | Link's House | Hyrule Field |
+|---|---|---|---|---|
+| GX API called by the game | 19.7 % | 17.4 % | 25.8 % | 20.3 % |
+| Interpolation (`dusk::interp`) | 14.7 % | 12.2 % | 7.1 % | 15.4 % |
+| Game logic and the rest | 14.1 % | 17.8 % | 10.5 % | 13.5 % |
+| J3D models | 11.6 % | 13.1 % | 13.1 % | 11.9 % |
+| Matrix maths | 7.0 % | 7.2 % | 4.9 % | 6.7 % |
+| mem* (display lists copied into the stream) | 6.5 % | 6.9 % | 8.3 % | 5.8 % |
+| 2D interface | 3.9 % | 2.9 % | 7.0 % | 4.2 % |
+| Aurora FIFO (publish, wake) | 2.5 % | 2.8 % | 3.5 % | 2.7 % |
+
+Hyrule Field, inclusive (share of all the thread's samples, 75 % of which are active): interpolation
+`begin_presentation` 4.9 % (of which `interpolate_replacements` 4.2 %), `lookup_concat_replacement` 3.6 % (called
+from J3D's `loadMtxConcatView_PNGP` for every shape), `material::record_model` 2.1 %, `ModelBindings` apply 1.4 %
+and capture 1.0 %, `particle::present` 1.1 %, `record_final_mtx` 0.7 %: about 14 % of all samples, a fifth of
+the thread's work. Display lists copied into the stream by `GXCallDisplayList` (memmove under
+`J3DShape::drawFast`): 3.5 %.
+
+**FIFO worker at Hyrule Field:** the render worker queue no longer shows (`BoundedQueue::push` 0.23 % inclusive,
+2.4 % in step 13: step 15 works), but other lock waits do: `svcArbitrateLock` 8.4 % of the worker's samples, under
+malloc/free's lock (2.9 %), the deko3d sampler/view lookups' rwlock (2.0 %, plus 1.1 % in sampler
+AddRef/Release) and `bind_group_ref`'s mutex (1.2 %). memmove 9.2 % (vertex data from the stream into staging,
+3.3 % under handle_aurora and 3.3 % under push_gx_draw).
+
+Next candidates for stock clocks, by size and risk: (1) interpolation, our code, about a fifth of the game thread at
+Hyrule Field; (2) the worker's lock waits at Hyrule (allocation in the per-draw path, the deko3d lookups' rwlock);
+(3) the GX API on the game thread.
+
+## Final tours before the pull request (build 720p60-24, 2026-12-11)
+
+Three extended tours (10 zones), no profiling, every other option at its default; handheld on battery, 50 % brightness,
+720p, the Custom preset (shadows x4, interpolation Capped/Fancy, cap 60), scene pinned (noon, clear). A (tour 081856) at
+1785 / 460 / 1600 MHz, B (083504) at 1428 / 460 / 1600, C (085019) at stock 1020 / 307 / 1331; the memory clock never
+changed during a session. The first column is v1.2.0-beta.1 at A's clocks (tour 20261205-211113: the zone's first
+measurement, interp_predict ema; its scene was not pinned). Average FPS / 1 % low, interpolated frames included (the
+game ticks at 30 Hz):
+
+| Zone | beta.1 at A's clocks | A | B | C (stock) |
+|---|---|---|---|---|
+| Outside Castle Town - West | 53.9 / 35.9 | 60.0 / 57.7 | 60.0 / 51.8 | 58.5 / 29.0 |
+| Ordon Village | 53.0 / 37.4 | 60.0 / 55.6 | 60.0 / 56.6 | 59.6 / 37.0 |
+| Link's House | 58.0 / 45.3 | 60.0 / 58.8 | 60.0 / 58.1 | 58.7 / 29.5 |
+| Hyrule Field | 50.8 / 27.6 | 60.0 / 47.5 | 60.0 / 49.3 | 54.1 / 23.4 |
+| Castle Town | 57.4 / 42.0 | 60.0 / 59.9 | 60.0 / 55.6 | 60.0 / 41.4 |
+| South Faron Woods | 58.5 / 47.6 | 60.0 / 59.9 | 60.0 / 59.9 | 60.0 / 35.9 |
+| Kakariko Village | 47.5 / 26.8 | 60.0 / 59.7 | 60.0 / 59.3 | 60.0 / 49.8 |
+| Zora's Domain | 57.5 / 37.1 | 60.0 / 56.3 | 60.0 / 55.6 | 58.9 / 31.0 |
+| Lake Hylia | 55.9 / 40.8 | 60.0 / 59.9 | 60.0 / 58.6 | 60.0 / 51.0 |
+| Forest Temple | 58.4 / 48.3 | 60.0 / 59.9 | 60.0 / 60.0 | 60.0 / 40.0 |
+
+- **A and B hold 60 FPS in all ten zones**, no frame over 33.3 ms, judder at most 0.44 %. Average battery discharge over
+  the ten zones: 3.31 W (A), 3.19 W (B), 2.99 W (C).
+- **Stock clocks do not hold it**: 54.1 (Hyrule Field) to 60 FPS, but 1 % lows of 23-51 and judder up to 65 % (Link's
+  House), so it does not look like a steady 60. There is no beta.1 tour at stock clocks to compare with.
+- Input latency (log, 30 s windows) is in the same range as beta.1 at A's clocks.
+- Two other runs were cancelled (a menu was opened) and are not used.

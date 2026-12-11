@@ -997,6 +997,7 @@ void unpin_tour_scene();  // 720p60 step 12 (with the tour, below)
 // go back to where the player was or, if nothing was moved, finish.
 void begin_restore(Outcome outcome, std::string detail) {
     auto& r = g_run;
+    sampler::flush_windows();  // 720p60 step 18: the tour's profiles, kept in memory during the zones
     if (profiler::captureActive()) {
         profiler::captureEnd();
     }
