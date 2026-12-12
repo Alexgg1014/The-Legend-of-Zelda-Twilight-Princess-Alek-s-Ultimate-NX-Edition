@@ -63,6 +63,9 @@
 #ifdef __SWITCH__
 #include "dusk/benchmark.hpp"
 #include "dusk/director.hpp"
+#include "dusk/frame_kind_waits.hpp"  // aleks2 (720p60 step 0)
+#include "dusk/frame_telemetry.hpp"   // aleks2 (720p60 step 10): lab().endFrameSlack
+#include <aurora/tuning.h>            // aleks2 (720p60 step 10): aurora_gx_set_frame_slack
 #endif
 #ifdef __SWITCH__
 extern "C" void aleks2_exit_trace(const char* line);  // platforms/switch/source/switch_startup.cpp
@@ -314,6 +317,9 @@ void main01(void) {
         } // Events
 
         { DUSK_PROFSCOPE("Begin");
+#ifdef __SWITCH__
+        dusk::frame_kind_waits::frame_begin();  // aleks2 (720p60 step 0): measuring only
+#endif
         if (!aurora_begin_frame()) {
             DuskLog.debug("aurora_begin_frame returned false, skipping draw this frame");
             continue;
@@ -348,6 +354,18 @@ void main01(void) {
         } // UI
 
         const auto timing = dusk::game_clock::advance();
+#ifdef __SWITCH__
+        dusk::frame_kind_waits::frame_kind_known(
+            dusk::frame_kind_waits::kind_of(timing.interpolating, timing.numSimTicks));  // aleks2 (720p60 step 3)
+        {
+            // aleks2 (720p60 step 10): two frames of slack at the end of an interpolated-only frame (perf-lab
+            // end_frame_slack, interp by default): the next frame runs a simulation tick, whose GXDrawDone catches the
+            // FIFO worker up, so the light frame need not wait for the worker to finish the heavy one before it.
+            const unsigned slack = dusk::frame_telemetry::lab().endFrameSlack;
+            const bool interpOnly = timing.interpolating && timing.numSimTicks == 0;
+            aurora_gx_set_frame_slack(slack == 2 || (slack == 3 && interpOnly) ? 2u : 1u);
+        }
+#endif
         if (timing.separatePresentation) {
             if (timing.numSimTicks > 0) {
                 dusk::interp::begin_frame(0.0f);
@@ -406,6 +424,10 @@ void main01(void) {
         { DUSK_PROFSCOPE("Present");
         aurora_end_frame();
         } // Present
+#ifdef __SWITCH__
+        dusk::frame_kind_waits::frame_end(
+            dusk::frame_kind_waits::kind_of(timing.interpolating, timing.numSimTicks));  // aleks2 (720p60 step 0)
+#endif
         DUSK_PROF_FRAME_END();
 
         FrameMark;
@@ -433,13 +455,25 @@ void main01(void) {
             // H33: report the sleep that actually elapsed to the game clock (the interval it
             // ends is the one advance() measures next).
             const Uint64 limiterStart = SDL_GetTicksNS();
+#ifdef __SWITCH__
+            // aleks2 (720p60 step 11): on a fixed grid by default, so a late tick frame is made up by the
+            // interpolated frame after it (perf-lab frame_limiter = grid | relative).
+            Limiter::duration_t sleepTime = dusk::frame_telemetry::lab().frameLimiterGrid
+                                                ? main_loop_limiter.SleepOnGrid(target_ns)
+                                                : main_loop_limiter.Sleep(target_ns);
+            if (!dusk::frame_telemetry::lab().frameLimiterGrid) {
+                main_loop_limiter.ResetGrid();
+            }
+#else
             Limiter::duration_t sleepTime = main_loop_limiter.Sleep(target_ns);
+#endif
             dusk::game_clock::note_wait(dusk::game_clock::WaitKind::Limiter,
                                         SDL_GetTicksNS() - limiterStart);
             dusk::frameUsagePct =
                 100.0f * (1.0f - static_cast<float>(sleepTime) / static_cast<float>(target_ns));
         } else {
             main_loop_limiter.Reset();
+            main_loop_limiter.ResetGrid();  // aleks2 (720p60 step 11): uncapped, the grid restarts when the cap returns
         }
     } while (dusk::IsRunning);
 

@@ -2,6 +2,7 @@
 #include "dusk/sampler.hpp"
 
 #include "dusk/benchmark.hpp"
+#include "dusk/frame_kind_waits.hpp"
 #include "dusk/frame_telemetry.hpp"
 #include "dusk/logging.h"
 
@@ -13,6 +14,9 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <mutex>
+#include <string>
 #include <vector>
 
 extern "C" char _start[];  // the NRO's first byte: addresses in the profile are written with this base
@@ -25,6 +29,7 @@ inline constexpr borealis::Log Log{"sampler"};
 struct Sample {
     u64 pc, lr, f1, f2;
     char thread;  // v1.1-perf-lab: 'm' main, 'f' GX FIFO worker
+    char phase;   // 720p60 step 3: the main loop's phase when sampled (frame_kind_waits::phase_tag), for either thread
 };
 
 constexpr u64 kIntervalNs = 1'000'000;  // ~1 ms between samples
@@ -51,6 +56,19 @@ std::atomic<bool> g_endRequest{false};
 char g_zone[48] = "free";
 double g_seconds = 30.0, g_delay = 90.0;
 unsigned g_files = 0;
+// 720p60 step 16: the session's start time in every profile's name. With <n> alone, counted from 0 each session, the
+// step 15b stock profiles were overwritten by the next session's.
+char g_session[20] = "session";
+// 720p60 step 18: a tour zone's window is kept in memory and written when the run ends (flush_windows), not at once.
+// Writing ~59 000 lines to the card took longer than the next zone's 30 s window, during which the sampler thread did
+// not sample: zones 1 and 3 of every tour (Ordon, Hyrule Field) came out with 2 samples.
+struct Pending {
+    std::string zone;
+    std::vector<Sample> samples;
+};
+std::mutex g_pendingMutex;
+std::vector<Pending> g_pending;
+std::atomic<bool> g_flushRequest{false};
 
 double seconds_since(u64 tick) {
     return static_cast<double>(armTicksToNs(armGetSystemTick() - tick)) * 1e-9;
@@ -71,6 +89,7 @@ void sample_once(Target& t) {
     const Result rc = svcGetThreadContext3(&ctx, t.handle);
     Sample s{};
     s.thread = t.tag;
+    s.phase = frame_kind_waits::phase_tag(frame_kind_waits::current_phase());
     if (R_SUCCEEDED(rc)) {
         s.pc = ctx.pc.x;
         s.lr = ctx.lr;
@@ -116,30 +135,31 @@ void sample_all() {
     }
 }
 
-void write_window() {
-    const size_t n = g_count.load(std::memory_order_relaxed);
+void write_window(const char* zoneName, const Sample* samples, size_t n) {
     char zone[48];
-    std::snprintf(zone, sizeof zone, "%s", g_zone);
+    std::snprintf(zone, sizeof zone, "%s", zoneName);
     for (char* c = zone; *c != 0; ++c) {
         if (!std::isalnum(static_cast<unsigned char>(*c))) {
             *c = '_';
         }
     }
     char path[160];
-    std::snprintf(path, sizeof path, "sdmc:/switch/dusklight/cache/logs/profile-%s-%u.txt", zone, g_files++);
+    std::snprintf(path, sizeof path, "sdmc:/switch/dusklight/cache/logs/profile-%s-%s-%u.txt", g_session, zone,
+                  g_files++);
     if (std::FILE* f = std::fopen(path, "w")) {
+        static std::vector<char> s_ioBuffer(1 << 20);  // 720p60 step 18: 1 MiB writes to the card, not 4 KiB ones
+        std::setvbuf(f, s_ioBuffer.data(), _IOFBF, s_ioBuffer.size());
         std::fprintf(f,
-            "# dusklight sampler v%d: build %s, NRO base 0x%llx, interval ~1 ms, %zu samples, zone %s\n"
-            "# %spc lr f1 f2 (absolute, hex; f1/f2 the return addresses of the first two frame records, 0 if none)\n",
-            g_wantFifo ? 2 : 1, benchmark::build_id().c_str(),
-            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(_start)), n, g_zone,
-            g_wantFifo ? "thread (m main, f GX FIFO worker) " : "");
+            "# dusklight sampler v3: build %s, NRO base 0x%llx, interval ~1 ms, %zu samples, zone %s\n"
+            "# thread (m main, f GX FIFO worker) phase (b between frames, s frame start, n normal, i interpolated "
+            "only, t with a sim tick) pc lr f1 f2 (absolute, hex; f1/f2 the return addresses of the first two frame "
+            "records, 0 if none)\n",
+            benchmark::build_id().c_str(), static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(_start)), n,
+            zoneName);
         for (size_t i = 0; i < n; ++i) {
-            const Sample& s = g_buffer[i];
-            if (g_wantFifo) {
-                std::fprintf(f, "%c ", s.thread);  // v1.1-perf-lab: sampler v2 tags each sample with its thread
-            }
-            std::fprintf(f, "%llx %llx %llx %llx\n", static_cast<unsigned long long>(s.pc),
+            const Sample& s = samples[i];
+            // 720p60 step 3: sampler v3 always tags the thread and the main loop's phase.
+            std::fprintf(f, "%c %c %llx %llx %llx %llx\n", s.thread, s.phase, static_cast<unsigned long long>(s.pc),
                 static_cast<unsigned long long>(s.lr), static_cast<unsigned long long>(s.f1),
                 static_cast<unsigned long long>(s.f2));
         }
@@ -157,6 +177,18 @@ void begin_window(const char* zone) {
     g_state.store(1, std::memory_order_release);
 }
 
+// The sampler thread, when not sampling: writes the windows kept since the last flush.
+void write_pending() {
+    std::vector<Pending> pending;
+    {
+        std::lock_guard lock{g_pendingMutex};
+        pending.swap(g_pending);
+    }
+    for (const Pending& p : pending) {
+        write_window(p.zone.c_str(), p.samples.data(), p.samples.size());
+    }
+}
+
 void thread_main(void*) {
     const u64 boot = armGetSystemTick();
     bool freeRunPending = g_delay > 0.0;
@@ -164,6 +196,10 @@ void thread_main(void*) {
     u64 windowStart = 0;
     for (;;) {
         if (g_state.load(std::memory_order_acquire) == 0) {
+            if (g_flushRequest.exchange(false, std::memory_order_acq_rel)) {
+                write_pending();
+                continue;
+            }
             if (freeRunPending && seconds_since(boot) >= g_delay) {
                 freeRunPending = false;
                 freeRun = true;
@@ -178,9 +214,16 @@ void thread_main(void*) {
         sample_all();
         const bool timeUp = freeRun && seconds_since(windowStart) >= g_seconds;
         if (g_endRequest.load(std::memory_order_relaxed) || timeUp) {
-            g_state.store(0, std::memory_order_release);
+            const size_t n = g_count.load(std::memory_order_relaxed);
+            if (freeRun) {
+                write_window(g_zone, g_buffer.data(), n);  // the free-run window has no run end to wait for
+            } else {
+                Pending p{g_zone, std::vector<Sample>(g_buffer.begin(), g_buffer.begin() + static_cast<long>(n))};
+                std::lock_guard lock{g_pendingMutex};
+                g_pending.push_back(std::move(p));
+            }
             freeRun = false;
-            write_window();
+            g_state.store(0, std::memory_order_release);  // only now: begin_window resets g_count and the buffer
             continue;
         }
         svcSleepThread(kIntervalNs);
@@ -193,6 +236,11 @@ void start_if_enabled() {
     const auto& lab = frame_telemetry::lab();
     if (g_started || !lab.profileMain) {
         return;
+    }
+    if (const std::time_t now = std::time(nullptr); now > 0) {
+        if (const std::tm* local = std::localtime(&now)) {
+            std::strftime(g_session, sizeof g_session, "%Y%m%d-%H%M%S", local);
+        }
     }
     if (!envIsSyscallHinted(0x32) || !envIsSyscallHinted(0x33)) {
         Log.warn("profile_main: svcSetThreadActivity / svcGetThreadContext3 not permitted; profiler off");
@@ -229,6 +277,13 @@ void zone_end() {
         return;
     }
     g_endRequest.store(true, std::memory_order_relaxed);
+}
+
+void flush_windows() {
+    if (!g_started) {
+        return;
+    }
+    g_flushRequest.store(true, std::memory_order_release);
 }
 
 }  // namespace dusk::sampler

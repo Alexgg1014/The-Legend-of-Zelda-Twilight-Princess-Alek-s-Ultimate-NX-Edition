@@ -5,6 +5,8 @@
 #include <array>
 #include <numeric>
 
+#include "dusk/frame_pacing.hpp"
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -52,6 +54,21 @@ public:
     return adjustedSleepTime;
   }
 
+  // aleks2 (720p60 step 11): the same cap on a fixed grid (dusk/frame_pacing.hpp): a late frame is made up by the
+  // next one, at most one period of debt. Oversleeping needs no correction: the next due time does not move.
+  duration_t SleepOnGrid(duration_t targetFrameTime) {
+    const dusk::frame_pacing::GridStep step =
+        dusk::frame_pacing::grid_step(m_gridMark, SDL_GetTicksNS(), targetFrameTime);
+    m_gridMark = step.due;
+    if (step.sleep > 0) {
+      NanoSleep(step.sleep);
+    }
+    m_oldTime = SDL_GetTicksNS();
+    return step.sleep;
+  }
+
+  void ResetGrid() { m_gridMark = 0; }
+
   duration_t SleepTime(duration_t targetFrameTime) {
     const duration_t elapsed = TimeSince(m_oldTime);
     const duration_t sleepTime = elapsed < targetFrameTime ? targetFrameTime - elapsed : 0;
@@ -65,6 +82,7 @@ public:
 
 private:
   Uint64 m_oldTime = 0;
+  Uint64 m_gridMark = 0;  // aleks2 (720p60 step 11): SleepOnGrid's last due time, 0 = none
   std::array<duration_t, 4> m_overheadTimes{};
   size_t m_overheadTimeIdx = 0;
   duration_t m_overhead = 0;

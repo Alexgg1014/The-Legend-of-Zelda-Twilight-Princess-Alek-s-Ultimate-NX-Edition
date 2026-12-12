@@ -296,6 +296,7 @@ pt::TourReport base_report() {
     r.interpRequestedMode = "unlimited";
     r.interpQuality = "fast";
     r.uniformReuseModeAtStart = "off";
+    r.fifoFastAtStart = 27;  // all but UNIFORM_IN_PLACE (uncached staging)
     r.mods = {{"rollandsprint", "1.0.0"}};
     r.zones.assign(pt::zones().size(), pt::ZoneResult{});
     r.returned = r.stateRestored = r.savesReenabled = true;
@@ -309,13 +310,28 @@ void test_reports() {
     completed.zones[0] = measured_zone(0, false, false);
     completed.zones[1] = measured_zone(1, true, false);
     completed.zones[2] = measured_zone(2, true, true);
+    completed.zones[1].env.scene.known = true;  // 720p60 step 12: the scene block, when captured
+    completed.zones[1].env.scene.daytime = 180.0f;
+    completed.zones[1].env.scene.pinnedDaytime = 180.0f;
+    completed.zones[1].env.scene.weatherPinned = true;
+    completed.zones[1].env.scene.mistFrames = 1798;
+    completed.zones[1].env.scene.mistQuadsPerFrame = 24.0;
+    completed.zones[1].uiLayerReusedFrames = 1700;
+    completed.zones[1].power.available = true;  // 720p60 step 14
+    completed.zones[1].power.samples = 120;
+    completed.zones[1].power.dischargeMw = 7350.4;
+    completed.zones[1].power.voltageV = 3.912;
     completed.totalSeconds = 205.0;
     const std::string json = pt::build_report(completed, pt::zones());
     std::ofstream("perf_tour_test.completed.json", std::ios::binary) << json;
     CHECK(contains(json, "\"schema\": \"dusklight-aleks-performance-tour\""));
     CHECK(contains(json, "\"heavy_zone_stalled\": true"));
+    CHECK(contains(json, "\"fifo_fast_in_effect\": 27"));  // 720p60 step 5
     CHECK(contains(json, "\"light_zone_recovered\": true"));
     CHECK(contains(json, "\"config_json_written\": false"));
+    CHECK(contains(json, "\"scene\": {") && contains(json, "\"daytime_hour\": 12") && contains(json, "\"mist_frames\": 1798") &&
+          contains(json, "\"weather_pinned\": true") && contains(json, "\"ui_layer_reused_frames\": 1700"));
+    CHECK(contains(json, "\"power\": {") && contains(json, "\"discharge_mw\": 7350") && contains(json, "\"voltage_v\": 3.912"));
     const std::string summary = pt::summary_text(completed, pt::zones());
     CHECK(contains(summary, "Outside Castle Town - West (heavy)"));
     CHECK(contains(summary, "stalled then recovered"));
@@ -402,6 +418,14 @@ void test_matrix() {
     set_plan({}, "");
     CHECK(zones().size() == base.size() && plan_step(0) == nullptr);
     CHECK(build_plan(base, {}).size() == base.size());
+    // 720p60 step 9: tour_matrix_zones = all -- every zone once per value, still grouped by zone, baseline first
+    const auto all = build_plan(base, axes, true);
+    CHECK(all.size() == base.size() * 4);
+    for (std::size_t i = 1; i < all.size(); ++i) {
+        CHECK(all[i].zone >= all[i - 1].zone);
+    }
+    CHECK(all[4].zone == 1 && all[4].label == "hud_fast=0 swap_interval=1 minimap_pan=0");
+    CHECK(build_plan(base, {}, true).size() == base.size());
 }
 
 int main(int argc, char** argv) {

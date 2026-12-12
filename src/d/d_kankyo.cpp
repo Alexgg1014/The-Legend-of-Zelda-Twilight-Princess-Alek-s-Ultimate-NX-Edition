@@ -1526,6 +1526,14 @@ dScnKy_env_light_c::dScnKy_env_light_c() {
     dKy_clear_game_init();
 }
 
+#if TARGET_PC
+// aleks2 (720p60 step 12): the performance tour pins the time of day (perf-lab tour_daytime) so that two tours light
+// and fog the zones alike. Degrees as daytime (15 per hour), < 0 = not pinned. Only where time passes in the room:
+// stages with a fixed time keep it. Set and cleared by dusk/benchmark.cpp; the run's save-state restore puts the
+// player's own time back.
+float g_duskPinDaytime = -1.0f;
+#endif
+
 DUSK_NOINLINE void dScnKy_env_light_c::setDaytime() {  // aleks2 (rc17): a catalog hook target (time_sync_neo), inlined by the PGO build
     mDate = dComIfGs_getDate();
     daytime = dComIfGs_getTime();
@@ -1642,6 +1650,12 @@ DUSK_NOINLINE void dScnKy_env_light_c::setDaytime() {  // aleks2 (rc17): a catal
         } else {
             data_8074c978++;
         }
+    }
+    #endif
+
+    #if TARGET_PC
+    if (g_duskPinDaytime >= 0.0f && !dKy_darkworld_check() && dComIfGp_roomControl_getTimePass()) {
+        daytime = g_duskPinDaytime;  // aleks2 (720p60 step 12)
     }
     #endif
 

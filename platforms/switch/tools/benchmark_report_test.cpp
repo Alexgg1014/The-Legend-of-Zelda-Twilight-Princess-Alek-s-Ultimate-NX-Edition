@@ -3,6 +3,7 @@
 //   platforms/switch/tools/test-benchmark-report.sh
 #include "dusk/benchmark_report.hpp"
 #include "dusk/fifo_report.hpp"
+#include "dusk/gpu_groups_report.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -376,7 +377,120 @@ static void test_fifo_sample() {
     CHECK(near(fr::per_frame(w.sites[AURORA_FIFO_DRAIN_DRAW_DONE].waitMs, w.frames), 0.5));
 }
 
+// 720p60 step 0: frame_kind_waits.hpp, the game thread's frame and its waits by kind of frame.
+static void test_frame_kind_waits() {
+    namespace fk = dusk::frame_kind_waits;
+    CHECK(fk::kind_of(false, 1) == fk::Kind::Normal);
+    CHECK(fk::kind_of(true, 0) == fk::Kind::InterpOnly);
+    CHECK(fk::kind_of(true, 2) == fk::Kind::WithTick);
+    // 720p60 step 3: the sampler's phase tags (profile_report.py reads these letters)
+    CHECK(fk::phase_tag(fk::phase_of(fk::Kind::WithTick)) == 't');
+    CHECK(fk::phase_tag(fk::phase_of(fk::Kind::InterpOnly)) == 'i');
+    CHECK(fk::phase_tag(fk::phase_of(fk::Kind::Normal)) == 'n');
+    CHECK(fk::phase_tag(fk::Phase::Between) == 'b');
+    CHECK(fk::phase_tag(fk::Phase::Start) == 's');
+    CHECK(fk::phase_tag(static_cast<fk::Phase>(9)) == '?');
+    constexpr std::uint64_t ms = 1'000'000;
+
+    fk::Tracker t;
+    // An end without a begin counts nothing.
+    t.end(fk::Kind::Normal, {.nowNs = 5 * ms});
+    CHECK(t.counters().kinds[0].frames == 0);
+
+    // An interpolated frame: 9 ms on the game thread, 4 of them in the end-of-frame drain, 1 in GXDrawDone, 2 for a
+    // staging slot.
+    t.begin({.nowNs = 100 * ms, .endDrainNs = 10 * ms, .allDrainNs = 20 * ms, .stagingNs = 30 * ms, .frameSlotNs = 0});
+    t.end(fk::Kind::InterpOnly,
+        {.nowNs = 109 * ms, .endDrainNs = 14 * ms, .allDrainNs = 25 * ms, .stagingNs = 32 * ms, .frameSlotNs = 0});
+    // A tick frame of 21 ms with no waits.
+    t.begin({.nowNs = 200 * ms, .endDrainNs = 14 * ms, .allDrainNs = 25 * ms, .stagingNs = 32 * ms});
+    t.end(fk::Kind::WithTick, {.nowNs = 221 * ms, .endDrainNs = 14 * ms, .allDrainNs = 25 * ms, .stagingNs = 32 * ms});
+    // A begin whose frame was skipped (aurora_begin_frame false) is replaced by the next one.
+    t.begin({.nowNs = 300 * ms});
+    t.begin({.nowNs = 400 * ms, .endDrainNs = 14 * ms, .allDrainNs = 25 * ms, .stagingNs = 32 * ms});
+    // A counter read out of step (lower than at begin) counts as zero, not as a wrap.
+    t.end(fk::Kind::WithTick, {.nowNs = 417 * ms, .endDrainNs = 13 * ms, .allDrainNs = 25 * ms, .stagingNs = 32 * ms});
+
+    const auto& c = t.counters();
+    const auto& interp = c.kinds[static_cast<std::size_t>(fk::Kind::InterpOnly)];
+    CHECK(interp.frames == 1);
+    CHECK(interp.frameNs == 9 * ms);
+    CHECK(interp.endDrainNs == 4 * ms);
+    CHECK(interp.otherDrainNs == 1 * ms);
+    CHECK(interp.stagingNs == 2 * ms);
+    CHECK(interp.overBudget == 0);
+    const auto& tick = c.kinds[static_cast<std::size_t>(fk::Kind::WithTick)];
+    CHECK(tick.frames == 2);
+    CHECK(tick.frameNs == 38 * ms);
+    CHECK(tick.overBudget == 2);
+    CHECK(tick.over20 == 1);
+    CHECK(tick.over25 == 0);
+    CHECK(tick.endDrainNs == 0);
+
+    const fk::Counters d = fk::delta(fk::Counters{}, c);
+    CHECK(d.kinds[1].frames == 1 && d.kinds[2].frames == 2);
+
+    dusk::benchmark::JsonWriter j;
+    j.begin_object();
+    fr::write_frame_kinds(j, d);
+    j.end_object();
+    CHECK(j.balanced());
+    const std::string s = j.take();
+    CHECK(s.find("\"interpolated_only\"") != std::string::npos);
+    CHECK(s.find("\"with_sim_tick\"") != std::string::npos);
+    CHECK(s.find("\"end_frame_drain_ms_per_frame\": 4.000") != std::string::npos ||
+          s.find("\"end_frame_drain_ms_per_frame\":4.000") != std::string::npos);
+    std::ofstream("benchmark_report_test.frame_kinds.json", std::ios::binary) << s;
+}
+
+// 720p60 step 7: GPU groups -- end minus start by id, new groups from zero, sorted, the tail folded.
+static AuroraGpuGroup gpu_group(const char* name, std::uint64_t ns, std::uint64_t segments, std::uint64_t draws) {
+    AuroraGpuGroup g{};
+    std::snprintf(g.name, sizeof g.name, "%s", name);
+    g.ns = ns;
+    g.segments = segments;
+    g.draws = draws;
+    return g;
+}
+
+static void test_gpu_groups() {
+    namespace gg = dusk::gpu_groups_report;
+    gg::Snapshot a;
+    a.frames = 100;
+    a.groups = {gpu_group("(none)", 0, 0, 0), gpu_group("dComIfGd_drawOpaList", 500'000'000, 100, 9000),
+                gpu_group("copies", 10'000'000, 300, 0)};
+    gg::Snapshot b = a;
+    b.frames = 200;
+    b.groups[1].ns += 600'000'000;  // 6 ms a frame over 100 frames
+    b.groups[1].segments += 100;
+    b.groups[1].draws += 10000;
+    b.groups.push_back(gpu_group("dComIfGd_imageDrawShadow", 300'000'000, 200, 4000));  // new: from zero
+    const gg::Window w = gg::window(a, b);
+    CHECK(w.frames == 100);
+    CHECK(w.rows.size() == 2);  // copies and (none) had no time in the window
+    CHECK(w.rows[0].name == "dComIfGd_drawOpaList" && near(w.rows[0].ms, 600.0));
+    CHECK(w.rows[0].draws == 10000 && w.rows[0].segments == 100);
+    CHECK(w.rows[1].name == "dComIfGd_imageDrawShadow" && near(w.rows[1].ms, 300.0));
+    CHECK(near(w.totalMs, 900.0));
+
+    dusk::benchmark::JsonWriter j;
+    j.begin_object();
+    gg::write_gpu_groups(j, w, 1);
+    j.end_object();
+    CHECK(j.balanced());
+    const std::string json = j.take();
+    CHECK(json.find("\"total_ms_per_frame\": 9.000") != std::string::npos);
+    CHECK(json.find("\"ms_per_frame\": 6.000") != std::string::npos);
+    CHECK(json.find("\"(other groups)\"") != std::string::npos);  // the second row folded with top = 1
+    CHECK(json.find("\"draws_per_frame\": 100.0") != std::string::npos);
+
+    // nothing measured: no division by zero, no rows
+    const gg::Window empty = gg::window(gg::Snapshot{}, gg::Snapshot{});
+    CHECK(empty.frames == 0 && empty.rows.empty() && empty.totalMs == 0.0);
+}
+
 int main() {
+    test_frame_kind_waits();
     test_percentile();
     test_summary_steady();
     test_summary_with_stutter();
@@ -394,6 +508,7 @@ int main() {
     test_write_ok_and_replace();
     test_write_errors();
     test_names_and_stamps();
+    test_gpu_groups();
     if (failures == 0) {
         std::cout << "benchmark_report: all checks passed\n";
         return 0;

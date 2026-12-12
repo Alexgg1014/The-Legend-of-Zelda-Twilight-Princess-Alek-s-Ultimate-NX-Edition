@@ -60,6 +60,13 @@ static void dice_rain_minus() {
     }
 }
 
+#if TARGET_PC
+// aleks2 (720p60 step 12): the performance tour keeps the field's random weather clear (perf-lab tour_weather): the
+// dice stays sunny and waiting, so rain fades out (dice_rain_minus) and none starts. Set and cleared by
+// dusk/benchmark.cpp.
+bool g_duskPinWeatherClear = false;
+#endif
+
 static void dKy_event_proc() {
     static f32 S_time_table[8] = {45.0f, 75.0f, 120.0f, 150.0f, 180.0f, 240.0f, 270.0f, 360.0f};
     static u8 S_wether_table[8] = {0, 1, 2, 3, 4, 0, 1, 2};
@@ -84,6 +91,17 @@ static void dKy_event_proc() {
     if (!g_env_light.camera_water_in_status) {
         if (g_env_light.light_init_timer == 0) {
             f32 current_time = dComIfGs_getTime();
+
+            #if TARGET_PC
+            if (g_duskPinWeatherClear) {  // aleks2 (720p60 step 12): never due (RESET waits for change_time)
+                env_light->dice_wether_mode = DICE_MODE_SUNNY_e;
+                env_light->dice_wether_state = DICE_STATE_RESET_e;
+                env_light->dice_wether_change_time = current_time + 30.0f;
+                if (env_light->dice_wether_change_time >= 360.0f) {
+                    env_light->dice_wether_change_time -= 360.0f;
+                }
+            }
+            #endif
 
             switch (env_light->dice_wether_state) {
             case DICE_STATE_RESET_e:

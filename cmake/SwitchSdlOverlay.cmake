@@ -84,6 +84,27 @@ if(_wait_at EQUAL -1)
 else()
   string(REPLACE "${_wait_old}" "${_wait_new}" _audio "${_audio}")
 endif()
+
+#    Playing (1.2.0-beta.1). After queueing a buffer, PlayDevice spins on audrenWaitFrame until
+#    that buffer starts playing -- about one buffer of audio -- and SDL calls PlayDevice with the
+#    device lock held. With WaitDevice above blocking until a buffer is free, that spin adds no
+#    timing of its own: it only moves the same wait inside the lock. aleks2_sdl_audio_play_wait
+#    (perf-lab.ini audio_play_wait, 0 by default) skips it and leaves the wait to WaitDevice,
+#    which SDL calls without the lock. 1 = devkitPro's behaviour (1.1.x).
+set(_play_anchor "static bool SWITCHAUDIO_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int buflen)\n")
+set(_play_decl "int aleks2_sdl_audio_play_wait = 0;\n\n")
+set(_play_loop_old "    if (current >= 0) {\n        while (device->hidden->buffer[current].state != AudioDriverWaveBufState_Playing) {\n")
+set(_play_loop_new "    if (current >= 0) {\n        while (__atomic_load_n(&aleks2_sdl_audio_play_wait, __ATOMIC_RELAXED) && device->hidden->buffer[current].state != AudioDriverWaveBufState_Playing) {\n")
+string(FIND "${_audio}" "${_play_decl}" _play_done)
+if(_play_done EQUAL -1)
+  string(FIND "${_audio}" "${_play_anchor}" _play_at)
+  string(FIND "${_audio}" "${_play_loop_old}" _play_loop_at)
+  if(_play_at EQUAL -1 OR _play_loop_at EQUAL -1)
+    message(FATAL_ERROR "SwitchSdlOverlay: devkitPro's audio driver changed; PlayDevice no longer matches.")
+  endif()
+  string(REPLACE "${_play_anchor}" "${_play_decl}${_play_anchor}" _audio "${_audio}")
+  string(REPLACE "${_play_loop_old}" "${_play_loop_new}" _audio "${_audio}")
+endif()
 file(WRITE "${SDL_SOURCE_DIR}/src/audio/switch/SDL_switchaudio.c" "${_audio}")
 
 # 3. Thread priorities. devkitPro's SDL turns every SDL_SetCurrentThreadPriority into

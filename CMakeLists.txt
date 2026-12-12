@@ -537,7 +537,7 @@ if (DUSK_PLATFORM_SWITCH)
     # need the aurora/webgpu and borealis headers the game TUs already have.
     target_sources(dusk_internal PRIVATE src/dusk/dev_mode.cpp src/dusk/switch_touch.cpp src/dusk/switch_jit.cpp src/dusk/switch_log.cpp src/dusk/dynres.cpp src/dusk/session_log.cpp src/dusk/switch_net.cpp src/dusk/switch_mod_libc.cpp src/dusk/switch_mod_libstdcxx.cpp
             src/dusk/benchmark.cpp src/dusk/benchmark_report.cpp
-            src/dusk/shader_prep.cpp src/dusk/fifo_report.cpp src/dusk/perf_tour.cpp src/dusk/director.cpp src/dusk/sampler.cpp src/dusk/texrep_report.cpp src/dusk/hd_rumble.cpp src/dusk/gpu_boost.cpp src/dusk/suspend_clock.cpp src/dusk/pgo_dump.cpp
+            src/dusk/shader_prep.cpp src/dusk/fifo_report.cpp src/dusk/frame_kind_waits.cpp src/dusk/gpu_groups_report.cpp src/dusk/perf_tour.cpp src/dusk/director.cpp src/dusk/sampler.cpp src/dusk/texrep_report.cpp src/dusk/hd_rumble.cpp src/dusk/gpu_boost.cpp src/dusk/power_probe.cpp src/dusk/suspend_clock.cpp src/dusk/pgo_dump.cpp
             src/dusk/shader_warmup.cpp src/dusk/shader_warmup_runtime.cpp
             src/dusk/perf_core.cpp src/dusk/perf_report.cpp src/dusk/frame_telemetry.cpp src/dusk/drs_stress.cpp
             src/dusk/self_update.cpp src/dusk/self_update_core.cpp

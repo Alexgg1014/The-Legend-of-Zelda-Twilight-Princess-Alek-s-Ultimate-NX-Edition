@@ -70,6 +70,20 @@ void write_environment(benchmark::JsonWriter& j, const char* key, const Environm
     j.integer("gpu", e.gpuMhz);
     j.integer("emc", e.emcMhz);
     j.end_object();
+    if (e.scene.known) {  // 720p60 step 12
+        j.begin_object("scene");
+        j.num("daytime_deg", e.scene.daytime, 2);
+        j.num("daytime_hour", e.scene.daytime / 15.0, 2);
+        j.boolean("dark_world", e.scene.darkWorld);
+        j.integer("raincnt", e.scene.raincnt);
+        j.integer("raincnt_at_start", e.scene.raincntAtStart);
+        j.integer("dice_weather_mode", e.scene.diceMode);
+        j.integer("mist_frames", static_cast<std::int64_t>(e.scene.mistFrames));
+        j.num("mist_quads_per_frame", e.scene.mistQuadsPerFrame, 1);
+        j.num("pinned_daytime_deg", e.scene.pinnedDaytime, 2);
+        j.boolean("weather_pinned", e.scene.weatherPinned);
+        j.end_object();
+    }
     j.end_object();
 }
 
@@ -179,6 +193,15 @@ void write_zone(benchmark::JsonWriter& j, std::size_t index, const Zone& zone, c
         j.end_object();
     }
     j.integer("frames_with_ui_visible", static_cast<std::int64_t>(z.framesWithUiVisible));
+    j.integer("ui_layer_reused_frames", static_cast<std::int64_t>(z.uiLayerReusedFrames));  // 720p60 step 12
+    j.begin_object("power");  // 720p60 step 14
+    j.boolean("available", z.power.available);
+    j.integer("samples", static_cast<std::int64_t>(z.power.samples));
+    j.num("discharge_mw", z.power.dischargeMw, 0);
+    j.num("current_ma", z.power.currentMa, 0);
+    j.num("voltage_v", z.power.voltageV, 3);
+    j.integer("charging_samples", static_cast<std::int64_t>(z.power.chargingSamples));
+    j.end_object();
     write_performance(j, z.frames);
     j.begin_object("cpu_zones_ms");
     j.str("note", "per-frame average and worst frame; Execute holds Painter, Actors and DrawRec as siblings");
@@ -194,6 +217,8 @@ void write_zone(benchmark::JsonWriter& j, std::size_t index, const Zone& zone, c
     fifo_report::write_fifo(j, z.fifo);
     fifo_report::write_uniforms(j, z.fifo, z.uniformMismatchSection.c_str());
     fifo_report::write_frame_waits(j, z.fifo);
+    fifo_report::write_frame_kinds(j, z.frameKinds);  // 720p60 step 0
+    if (z.gpuGroups.frames > 0) gpu_groups_report::write_gpu_groups(j, z.gpuGroups);  // 720p60 step 7
     write_interpolation(j, z.interp);
     write_loading(j, z.loading);
     write_environment(j, "environment", z.env);
@@ -282,7 +307,7 @@ std::string describe_axes(const std::vector<MatrixAxis>& axes) {
     return s;
 }
 
-std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes) {
+std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes, bool allZones) {
     std::vector<PlanStep> plan;
     const auto step = [&](std::size_t zone, std::size_t changedAxis, std::size_t value) {
         PlanStep s;
@@ -296,7 +321,7 @@ std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<M
     };
     for (std::size_t z = 0; z < base.size(); ++z) {
         step(z, axes.size(), 0);  // the baseline
-        if (std::string_view{base[z].category}.rfind("heavy", 0) != 0) {
+        if (!allZones && std::string_view{base[z].category}.rfind("heavy", 0) != 0) {
             continue;
         }
         for (std::size_t a = 0; a < axes.size(); ++a) {
@@ -450,6 +475,7 @@ std::string build_report(const TourReport& r, std::span<const Zone> plan) {
     j.boolean("predictive", r.predictiveInterpolation);
     j.end_object();
     j.str("uniform_reuse_mode", r.uniformReuseModeAtStart);
+    j.integer("fifo_fast_in_effect", r.fifoFastAtStart);  // 720p60 step 5
     j.boolean("pipeline_memo", r.pipelineMemo);
     j.boolean("minimal_hud", r.minimalHud);
     j.boolean("dual_screen", r.dualScreen);

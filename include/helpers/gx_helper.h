@@ -20,6 +20,11 @@
         name(__VA_ARGS__);        \
         GXPopDebugGroup();        \
     } while (0)
+#elif defined(TARGET_PC)
+// aleks2 (720p60 step 7): perf-lab gpu_groups -- a marker before each phase names its GPU time (deko3d's GPU groups,
+// aurora_gfx_gpu_groups), a marker after it sends what follows to "(between groups)". One branch a phase when off.
+extern bool g_duskGpuGroups;
+#define GX_DEBUG_GROUP(name, ...)                             do {                                                          if (g_duskGpuGroups) GXInsertDebugMarker(#name);          name(__VA_ARGS__);                                        if (g_duskGpuGroups) GXInsertDebugMarker("(between groups)");     } while (0)
 #else
 #define GX_DEBUG_GROUP(name, ...) name(__VA_ARGS__)
 #endif

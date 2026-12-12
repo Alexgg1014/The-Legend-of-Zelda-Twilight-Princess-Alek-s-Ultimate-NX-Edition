@@ -19,12 +19,13 @@ if [ "${SANITIZE:-1}" = "1" ] && echo 'int main(){}' | g++ -x c++ -fsanitize=add
   flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer)
 fi
 g++ "${flags[@]}" \
-    "$root/src/dusk/benchmark_report.cpp" "$root/src/dusk/fifo_report.cpp" "$here/benchmark_report_test.cpp" \
+    "$root/src/dusk/benchmark_report.cpp" "$root/src/dusk/fifo_report.cpp" "$root/src/dusk/frame_kind_waits.cpp" "$root/src/dusk/gpu_groups_report.cpp" "$here/benchmark_report_test.cpp" \
     -o benchmark_report_test
 ./benchmark_report_test
 py=python3
 command -v "$py" >/dev/null 2>&1 || py=python
 "$py" -m json.tool benchmark_report_test.sample.json > /dev/null && echo "sample report parses as JSON"
+"$py" -m json.tool benchmark_report_test.frame_kinds.json > /dev/null && echo "frame_kinds sample parses as JSON"
 "$py" - benchmark_report_test.fifo.json <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
