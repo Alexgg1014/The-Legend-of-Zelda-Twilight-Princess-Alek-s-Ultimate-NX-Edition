@@ -1197,3 +1197,14 @@ game ticks at 30 Hz):
   House), so it does not look like a steady 60. There is no beta.1 tour at stock clocks to compare with.
 - Input latency (log, 30 s windows) is in the same range as beta.1 at A's clocks.
 - Two other runs were cancelled (a menu was opened) and are not used.
+
+## The official releases on the same console (2026-12-12)
+
+The official v1.1.6 and v1.2.0-beta.1 releases, extended tour, same settings and conditions as the final tours (time
+and weather not pinned: those builds cannot). Files in `measurements/perf-lab-compare-releases/`.
+
+- **1785 / 460 / 1600:** v1.1.6 averages 47.4 (Kakariko) to 59.3 FPS, beta.1 45.4 to 59.3; this branch 60.0 in every
+  zone. Kakariko and South Faron Woods were the worst in both releases (judder 46-64 %).
+- **Stock clocks:** v1.1.6 averages 39.3 to 55.2 FPS; beta.1 falls to 15 FPS in Outside Castle Town W, Ordon,
+  Kakariko and Zora's Domain, where its predictive interpolation rejected every interpolated frame for the whole window
+  (the lock fixed in step 7b); this branch 54.1 to 60.0, with 1 % lows of 23-51.
