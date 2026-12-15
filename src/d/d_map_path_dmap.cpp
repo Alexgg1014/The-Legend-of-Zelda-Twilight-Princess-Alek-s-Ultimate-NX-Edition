@@ -908,7 +908,7 @@ void renderingPlusDoor_c::drawDoorCommon(stage_tgsc_data_class const* i_doorData
     setTevSettingNonTextureDirectColor();
 }
 
-bool renderingPlusDoor_c::checkDispDoorS(int param_0, int param_1, f32 param_2) {
+DUSK_NOINLINE bool renderingPlusDoor_c::checkDispDoorS(int param_0, int param_1, f32 param_2) {  // aleks2 (1.2.0-beta.2): a Twilit Essentials 3.3.8 hook target, inlined by the PGO build
     if (isRendAllRoom()) {
         if (!hasMap() && (!dMapInfo_n::isVisitedRoom(param_0) && param_0 != mRoomNoSingle) &&
             (!dMapInfo_n::isVisitedRoom(param_1) && param_1 != mRoomNoSingle))

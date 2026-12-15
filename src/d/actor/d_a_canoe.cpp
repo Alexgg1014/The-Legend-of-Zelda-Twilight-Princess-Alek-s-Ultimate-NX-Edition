@@ -89,7 +89,7 @@ static dCcD_SrcCyl l_cylSrc = {
     }
 };
 
-int daCanoe_c::create() {
+DUSK_NOINLINE int daCanoe_c::create() {  // aleks2 (1.2.0-beta.2): a Twilit Essentials 3.3.8 hook target, inlined by the PGO build
     fopAcM_ct(this, daCanoe_c);
 
     if (strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0) {

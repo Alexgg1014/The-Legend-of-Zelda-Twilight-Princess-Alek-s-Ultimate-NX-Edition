@@ -46,7 +46,7 @@ void updateAutoSave() {
     (AutoSaveFuncsProc[mAutoSaveProc])();
 }
 
-bool writeAutoSave() {
+DUSK_NOINLINE bool writeAutoSave() {  // aleks2 (1.2.0-beta.2): a Twilit Essentials 3.3.8 hook target, inlined by the PGO build
     stage_stag_info_class* stagInfo = dComIfGp_getStageStagInfo();
     if (stagInfo == nullptr) {
         return false;

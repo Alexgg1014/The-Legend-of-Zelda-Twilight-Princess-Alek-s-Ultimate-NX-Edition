@@ -811,7 +811,7 @@ bool daCow_c::checkNearWolf() {
     }
 }
 
-bool daCow_c::checkPlayerWait() {
+DUSK_NOINLINE bool daCow_c::checkPlayerWait() {  // aleks2 (1.2.0-beta.2): a Twilit Essentials 3.3.8 hook target, inlined by the PGO build
     if ((daPy_getPlayerActorClass()->checkHorseRide() ||
          daPy_getPlayerActorClass()->checkNowWolf()) &&
         fopAcM_searchPlayerDistance(this) < mAttentionDistance)

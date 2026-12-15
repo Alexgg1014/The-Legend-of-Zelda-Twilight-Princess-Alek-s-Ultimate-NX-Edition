@@ -3178,7 +3178,7 @@ void dMenu_Fmap2DTop_c::setAlphaAnimeMax(CPaneMgrAlpha* i_pane) {
     }
 }
 
-bool dMenu_Fmap2DTop_c::checkPlayerWarpAccept() {
+DUSK_NOINLINE bool dMenu_Fmap2DTop_c::checkPlayerWarpAccept() {  // aleks2 (1.2.0-beta.2): a Twilit Essentials 3.3.8 hook target, inlined by the PGO build
     if (checkWarpAcceptCannon() == FALSE) {
         return FALSE;
     } else if (checkWarpAcceptRegion4() == FALSE) {

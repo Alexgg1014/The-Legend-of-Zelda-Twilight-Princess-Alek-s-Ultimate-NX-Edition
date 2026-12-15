@@ -48,7 +48,7 @@ void daNpcPasser2_c::callInit() {
     (this->*mAction[0])();
 }
 
-void daNpcPasser2_c::callExecute() {
+DUSK_NOINLINE void daNpcPasser2_c::callExecute() {  // aleks2 (1.2.0-beta.2): a Twilit Essentials 3.3.8 hook target, inlined by the PGO build
     JUT_ASSERT(333, mAction != NULL);
     (this->*mAction[1])();
 }
