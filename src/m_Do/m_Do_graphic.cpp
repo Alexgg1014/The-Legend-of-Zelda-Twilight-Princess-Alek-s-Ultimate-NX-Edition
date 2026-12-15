@@ -60,6 +60,9 @@
 #include <aurora/lib/window.hpp>
 #include <SDL3/SDL_video.h>
 #include <tracy/Tracy.hpp>
+
+// aleks2 (720p60 step 7): perf-lab gpu_groups, read by GX_DEBUG_GROUP (helpers/gx_helper.h); set by frame_telemetry.cpp.
+bool g_duskGpuGroups = false;
 #endif
 
 class mDoGph_HIO_c : public JORReflexible {

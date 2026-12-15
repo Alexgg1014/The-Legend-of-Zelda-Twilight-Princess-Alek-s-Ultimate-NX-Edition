@@ -11,6 +11,7 @@
 #include "dusk/frame_telemetry.hpp"
 #include "dusk/perf_report.hpp"
 #include "dusk/fifo_report.hpp"
+#include "dusk/gpu_groups_report.hpp"
 #include "dusk/game_clock.h"
 #include "dusk/gpu_boost.hpp"
 #include "dusk/logging.h"
@@ -19,6 +20,7 @@
 #include "dusk/perf.hpp"
 #include "dusk/perf_profile_apply.hpp"
 #include "dusk/perf_tour.hpp"
+#include "dusk/power_probe.hpp"  // 720p60 step 14
 #include "dusk/profiler.hpp"
 #include "dusk/resolution_policy.hpp"
 #include "dusk/session_log.hpp"
@@ -36,6 +38,7 @@
 
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
+#include "d/d_kankyo.h"  // 720p60 step 12: the tour's scene (time of day, weather)
 #include "f_op/f_op_overlap_mng.h"
 #include "m_Do/m_Do_audio.h"
 #include "m_Do/m_Do_controller_pad.h"
@@ -70,6 +73,12 @@
 #ifndef ALEKS2_BUILD_TIME
 #define ALEKS2_BUILD_TIME "unknown"
 #endif
+
+// 720p60 step 12: the game's pins and mist counters (d_kankyo.cpp, d_a_kytag06.cpp, d_kankyo_rain.cpp).
+extern float g_duskPinDaytime;
+extern bool g_duskPinWeatherClear;
+extern unsigned long long g_duskMistFrames;
+extern unsigned long long g_duskMistQuads;
 
 namespace dusk::benchmark {
 namespace {
@@ -188,6 +197,7 @@ struct Run {
     fifo_report::Snapshot fifoAtStart{};
     bool uniformModeChanged = false;
     interp_frames::Counters framesAtStart{};
+    frame_kind_waits::Counters kindsAtStart{};  // 720p60 step 0
     std::uint64_t queuedFrames = 0;
     std::uint64_t queuedSum = 0;
 
@@ -237,8 +247,15 @@ struct Run {
     clock::time_point tourZoneStart;
     unsigned tourCreatedAtZoneStart = 0;
     fifo_report::Snapshot tourFifoAtStart{};
+    gpu_groups_report::Snapshot tourGpuGroupsAtStart{};  // 720p60 step 7
     game_clock::InterpTelemetry tourInterpAtStart{};
     interp_frames::Counters tourFramesAtStart{};
+    frame_kind_waits::Counters tourKindsAtStart{};  // 720p60 step 0
+    unsigned long long tourMistFramesAtStart = 0;    // 720p60 step 12
+    unsigned long long tourMistQuadsAtStart = 0;
+    int tourRaincntAtStart = 0;
+    std::uint64_t tourRmlReusedAtStart = 0;
+    power_probe::Sums tourPowerAtStart{};  // 720p60 step 14
     std::uint64_t tourProfiledFrames = 0;
 
     // H35: the saves block, held for the life of the run. end_run() releases it in order; if
@@ -359,6 +376,7 @@ void begin_measuring() {
     r.limiterWaitNsAtStart = game_clock::wait_total_ns(game_clock::WaitKind::Limiter);
     r.interpAtStart = game_clock::interp_telemetry();
     r.framesAtStart = game_clock::interp_frame_counters();
+    r.kindsAtStart = frame_kind_waits::counters();
     r.fifoAtStart = fifo_report::read_now();
     r.uniformModeChanged = false;
     r.queuedFrames = r.queuedSum = 0;
@@ -441,6 +459,8 @@ void describe_settings(JsonWriter& j) {
     j.boolean("pipeline_memo", s.game.pipelineMemo.getValue());
     // H35: diagnostic, runtime only (never in config.json); see the "uniforms" object.
     j.str("uniform_reuse_mode", fifo_report::mode_name(aurora_gx_get_uniform_reuse_mode()));
+    // 720p60 step 5: the AURORA_FIFO_FAST_* mask in effect (UNIFORM_IN_PLACE only over CPU-cached staging).
+    j.integer("fifo_fast_in_effect", static_cast<int>(aurora_gx_get_fifo_fast()));
     j.integer("max_frame_rate", s.video.maxFrameRate.getValue());
     j.boolean("vsync", s.video.enableVsync.getValue());
     j.boolean("lock_aspect_ratio_saved", s.video.lockAspectRatio.getValue());
@@ -724,6 +744,7 @@ std::string build_report(const FrameSummary& frames, const std::string& stamp, s
         fifo_report::write_fifo(j, w);
         fifo_report::write_uniforms(j, w, aurora_gx_uniform_section_name(w.lastMismatchSection));
         fifo_report::write_frame_waits(j, w);
+        fifo_report::write_frame_kinds(j, frame_kind_waits::delta(r.kindsAtStart, frame_kind_waits::counters()));
         fifo_report::write_derived(j, zone_times(zones, profiled), w);
     }
 
@@ -970,10 +991,13 @@ std::uint64_t begin_diagnostic(Run& r) {
     });
 }
 
+void unpin_tour_scene();  // 720p60 step 12 (with the tour, below)
+
 // The measurement is over or the run was stopped: stop the capture, and either
 // go back to where the player was or, if nothing was moved, finish.
 void begin_restore(Outcome outcome, std::string detail) {
     auto& r = g_run;
+    sampler::flush_windows();  // 720p60 step 18: the tour's profiles, kept in memory during the zones
     if (profiler::captureActive()) {
         profiler::captureEnd();
     }
@@ -981,6 +1005,7 @@ void begin_restore(Outcome outcome, std::string detail) {
     r.outcomeDetail = std::move(detail);
     // Run Profile Matrix: the settings go back first, whatever ended the run.
     profile::clearOverrides();
+    unpin_tour_scene();  // 720p60 step 12 (a no-op outside a tour)
     set_phase(Phase::Restoring);
     // Also when the warp is still pending (cancelled while loading): asking for
     // the original place replaces the request instead of letting it fire.
@@ -1438,6 +1463,32 @@ perf_tour::ZoneResult& tour_zone() {
     return g_run.tourReport.zones[g_run.tourIndex];
 }
 
+// 720p60 step 12: a tour pins the scene (perf-lab tour_daytime / tour_weather) so two tours light, fog and rain alike;
+// begin_restore unpins on every way out.
+void pin_tour_scene() {
+    const auto& lab = frame_telemetry::lab();
+    g_duskPinDaytime = lab.tourDaytimeHour < 0 ? -1.0f : static_cast<float>(lab.tourDaytimeHour) * 15.0f;
+    g_duskPinWeatherClear = lab.tourWeatherClear;
+    Log.info("performance tour: time of day {}, weather {}",
+        lab.tourDaytimeHour < 0 ? std::string("kept") : fmt::format("pinned at {}:00", lab.tourDaytimeHour),
+        lab.tourWeatherClear ? "held clear" : "kept");
+}
+
+void unpin_tour_scene() {
+    g_duskPinDaytime = -1.0f;
+    g_duskPinWeatherClear = false;
+}
+
+void capture_scene(perf_tour::Environment::Scene& s) {
+    s.known = true;
+    s.daytime = g_env_light.daytime;
+    s.darkWorld = dKy_darkworld_check();
+    s.raincnt = g_env_light.raincnt;
+    s.diceMode = g_env_light.dice_wether_mode;
+    s.pinnedDaytime = g_duskPinDaytime;
+    s.weatherPinned = g_duskPinWeatherClear;
+}
+
 void capture_environment(perf_tour::Environment& e) {
     const auto& g = getSettings().game;
     e.mode = mode_name();
@@ -1475,8 +1526,15 @@ void begin_tour_window() {
     r.measureStart = clock::now();
     r.createdAtWindowStart = created_pipelines();
     r.tourFifoAtStart = fifo_report::read_now();
+    r.tourGpuGroupsAtStart = gpu_groups_report::read_now();  // 720p60 step 7
     r.tourInterpAtStart = game_clock::interp_telemetry();
     r.tourFramesAtStart = game_clock::interp_frame_counters();
+    r.tourKindsAtStart = frame_kind_waits::counters();
+    r.tourMistFramesAtStart = g_duskMistFrames;  // 720p60 step 12
+    r.tourMistQuadsAtStart = g_duskMistQuads;
+    r.tourRaincntAtStart = g_env_light.raincnt;
+    r.tourRmlReusedAtStart = aurora_rmlui_reused_frames();
+    r.tourPowerAtStart = power_probe::sums();
     r.dockedAtStart = perf::is_docked();
     r.flipAtStart = dualscreen::flipActive();
     r.modeChanged = false;
@@ -1517,6 +1575,7 @@ void end_tour_window(bool complete) {
     z.zoneTimes = zone_times(zones, profiled);
 
     z.fifo = fifo_report::window(r.tourFifoAtStart, fifo_report::read_now(), r.tourProfiledFrames);
+    z.gpuGroups = gpu_groups_report::window(r.tourGpuGroupsAtStart, gpu_groups_report::read_now());  // 720p60 step 7
     z.fifo.modeChangedDuringWindow = z.fifo.modeChangedDuringWindow || r.uniformModeChanged;
     z.uniformMismatchSection = aurora_gx_uniform_section_name(z.fifo.lastMismatchSection);
 
@@ -1531,6 +1590,7 @@ void end_tour_window(bool complete) {
         .stalledSeconds = now.stalledSeconds - at.stalledSeconds,
     };
     z.interp.frames = interp_frames::delta(r.tourFramesAtStart, game_clock::interp_frame_counters());
+    z.frameKinds = frame_kind_waits::delta(r.tourKindsAtStart, frame_kind_waits::counters());  // 720p60 step 0
     z.interp.windowSeconds = z.measureSecondsWall;
     z.interp.stalledAtMeasureEnd = now.stalled;
 
@@ -1544,6 +1604,25 @@ void end_tour_window(bool complete) {
     z.env.maxWidth = r.maxW;
     z.env.maxHeight = r.maxH;
     z.env.modeChangedDuringWindow = r.modeChanged;
+    capture_scene(z.env.scene);  // 720p60 step 12
+    z.uiLayerReusedFrames = aurora_rmlui_reused_frames() - r.tourRmlReusedAtStart;
+    {  // 720p60 step 14: the window's mean power draw
+        const power_probe::Sums now = power_probe::sums();
+        const auto& at = r.tourPowerAtStart;
+        z.power.available = power_probe::available();
+        z.power.samples = now.samples - at.samples;
+        z.power.chargingSamples = now.chargingSamples - at.chargingSamples;
+        if (z.power.samples > 0) {
+            const double n = static_cast<double>(z.power.samples);
+            z.power.dischargeMw = static_cast<double>(now.dischargeMicroWatts - at.dischargeMicroWatts) / n / 1000.0;
+            z.power.currentMa = static_cast<double>(now.microAmps - at.microAmps) / n / 1000.0;
+            z.power.voltageV = static_cast<double>(now.microVolts - at.microVolts) / n / 1e6;
+        }
+    }
+    z.env.scene.raincntAtStart = r.tourRaincntAtStart;
+    z.env.scene.mistFrames = g_duskMistFrames - r.tourMistFramesAtStart;
+    z.env.scene.mistQuadsPerFrame = z.env.scene.mistFrames == 0 ? 0.0
+        : static_cast<double>(g_duskMistQuads - r.tourMistQuadsAtStart) / static_cast<double>(z.env.scene.mistFrames);
 }
 
 void end_tour_zone(perf_tour::ZoneStatus status, std::string detail) {
@@ -1850,6 +1929,11 @@ std::string status_text() {
     return g_status;
 }
 
+// 720p60 step 10b: inside a measurement window (benchmark or tour zone).
+bool measuring() {
+    return g_run.phase == Phase::Measuring || g_run.phase == Phase::TourMeasuring;
+}
+
 // What every run needs, measuring or not.
 static bool can_start_common(std::string& whyNot) {
     if (active()) {
@@ -2083,6 +2167,7 @@ bool start_tour(std::string& error) {
     report.interpQuality = s.game.interpolationQuality.getValue() == InterpQuality::Fancy ? "fancy" : "fast";
     report.predictiveInterpolation = s.game.predictiveInterpolation.getValue();
     report.uniformReuseModeAtStart = fifo_report::mode_name(aurora_gx_get_uniform_reuse_mode());
+    report.fifoFastAtStart = static_cast<int>(aurora_gx_get_fifo_fast());  // 720p60 step 5
     report.pipelineMemo = s.game.pipelineMemo.getValue();
     report.minimalHud = s.game.minimalHUD.getValue();
     report.dualScreen = s.game.dualScreen.getValue();
@@ -2101,6 +2186,8 @@ bool start_tour(std::string& error) {
     // V1-rc9: perf-lab.ini tour_matrix: the heavy zones once per value, switched at run time (perf_tour.hpp).
     // v1.1-perf-lab: tour_zones = extended, before the plan (it is built over these zones).
     perf_tour::set_extended(frame_telemetry::lab().tourExtended);
+    pin_tour_scene();  // 720p60 step 12
+    power_probe::start();  // 720p60 step 14
     perf_tour::set_plan({}, "");
     if (const auto& spec = frame_telemetry::lab().tourMatrix; !spec.empty()) {
         std::string notes;
@@ -2121,7 +2208,8 @@ bool start_tour(std::string& error) {
         if (!axes.empty()) {
             r.tourLabSaved = frame_telemetry::lab();
             r.tourLabSet = true;
-            perf_tour::set_plan(perf_tour::build_plan(perf_tour::base_zones(), axes), spec);
+            perf_tour::set_plan(
+                perf_tour::build_plan(perf_tour::base_zones(), axes, frame_telemetry::lab().tourMatrixAll), spec);
             Log.info("performance tour: matrix '{}' read as {}, {} measurements", spec,
                 perf_tour::describe_axes(axes), perf_tour::zones().size());
         }

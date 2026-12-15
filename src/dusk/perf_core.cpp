@@ -128,11 +128,12 @@ LabOptions parse_lab_options(std::string_view text) {
         bool b = false;
         unsigned n32 = 0;
         // aleks2 (V1): renderer toggles read once at start-up from the environment (Aurora, lib/deko): the staging
-        // slots CPU-cached and the present's colour clear left out when the picture covers the image (both off by
-        // default, after ChanseyIsTheBest/renut_nx c319b29, used with his permission), and the input -> present
+        // slots CPU-cached (on by default since 720p60 step 5) and the present's colour clear left out when the
+        // picture covers the image (off by default), both after ChanseyIsTheBest/renut_nx c319b29, used with his
+        // permission; no key, no environment variable: Aurora's default applies), and the input -> present
         // probe's 30 s log line (on by default; observability only).
         // V1-rc16: dk_zcull (the queue's zcull, COS_DK_ZCULL) and dk_compression (hardware compression of colour
-        // render targets, COS_DK_COMPRESSION), both off by default, for A/B on the console (ideas from Chansey's
+        // render targets, COS_DK_COMPRESSION; on by default since 720p60 step 8), for A/B on the console (ideas from Chansey's
         // sa2-nx review; our own switches, lib/deko).
         if (key == "dk_cached_upload" || key == "dk_skip_present_clear" || key == "dk_zcull" ||
             key == "dk_compression" || key == "latency_probe") {
@@ -203,6 +204,28 @@ LabOptions parse_lab_options(std::string_view text) {
             o.rwlockQuiet = b;
         } else if (key == "fifo_quiet" && parse_bool(v, b)) {
             o.fifoQuiet = b;
+        } else if (key == "gpu_groups" && parse_bool(v, b)) {
+            o.gpuGroups = b;  // 720p60 step 7
+        } else if (key == "mist_scale" && (v == "1" || v == "2" || v == "4")) {
+            o.mistScale = static_cast<unsigned>(v[0] - '0');  // 720p60 step 9
+        } else if (key == "tour_matrix_zones" && (v == "heavy" || v == "all")) {
+            o.tourMatrixAll = v == "all";  // 720p60 step 9
+        } else if (key == "tour_daytime" && (v == "keep" || (parse_uint(v, n) && n <= 23))) {
+            o.tourDaytimeHour = v == "keep" ? -1 : static_cast<int>(n);  // 720p60 step 12
+        } else if (key == "tour_weather" && (v == "keep" || v == "clear")) {
+            o.tourWeatherClear = v == "clear";  // 720p60 step 12
+        } else if (key == "grass_block" && parse_bool(v, b)) {
+            o.grassBlock = b;  // 720p60 step 16
+        } else if (key == "frame_limiter" && (v == "grid" || v == "relative")) {
+            o.frameLimiterGrid = v == "grid";  // 720p60 step 11
+        } else if (key == "end_frame_slack" && (v == "1" || v == "2" || v == "interp")) {
+            o.endFrameSlack = v == "interp" ? 3u : static_cast<unsigned>(v[0] - '0');  // 720p60 step 10
+        } else if (key == "audio_play_wait" && parse_bool(v, b)) {
+            o.audioPlayWait = b;  // 1.2.0-beta.1
+        } else if (key == "end_frame_mode" && (v == "sync" || v == "double" || v == "async")) {
+            o.endFrameMode = v == "async" ? 2u : v == "double" ? 1u : 0u;  // 720p60 steps 1-2
+        } else if (key == "interp_predict" && (v == "ema" || v == "p90")) {
+            o.interpPredictP90 = v == "p90";  // 1.2.0-beta.1
         } else if (key == "audio_core" && (v == "0" || v == "1" || v == "2")) {
             o.audioCore = static_cast<unsigned>(v[0] - '0');  // v1.1-perf-lab
         } else if (key == "minimap_pan" && parse_bool(v, b)) {
@@ -319,7 +342,7 @@ std::string describe(const LabOptions& o) {
     char buf[2048];
     std::snprintf(buf, sizeof buf,
         "gpu_timing=%s rt_pool=%u drs_steps=%s drs_target_fps=%d drs_log=%d drs_stress_transitions=%u "
-        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d",
+        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s gpu_groups=%d mist_scale=%u tour_matrix_zones=%s end_frame_slack=%s frame_limiter=%s tour_daytime=%s tour_weather=%s grass_block=%d",
         o.gpuTiming == GpuTiming::Always ? "always" : o.gpuTiming == GpuTiming::Off ? "off" : "auto", o.rtPool,
         steps.c_str(), o.drsTargetFps, o.drsVerbose ? 1 : 0, o.stressTransitions, o.stressIntervalMs,
         o.stressLadder ? "ladder" : "steps", fifo_fast_name(o.fifoFast).c_str(), o.logicCoreMask, o.swapInterval, o.hudFast ? 1 : 0, o.minimapPan ? 1 : 0, o.texrepBudgetMb,
@@ -327,7 +350,10 @@ std::string describe(const LabOptions& o) {
         o.exitMode == 1 ? "loader" : o.exitMode == 2 ? "process" : "auto", o.interpFloorFps, o.debugFlags,
         o.dbgNoRealShadow ? 1 : 0, o.modLibCache ? 1 : 0, o.tourExtended ? "extended" : "standard",
         o.mallinfoGuardWarmupOnly ? "warmup" : "always", o.audioCore, o.gpuLevel, o.profileFifo ? 1 : 0, o.mallocDirect ? 1 : 0,
-        o.rwlockQuiet ? 1 : 0, o.fifoQuiet ? 1 : 0);
+        o.rwlockQuiet ? 1 : 0, o.fifoQuiet ? 1 : 0, o.audioPlayWait ? 1 : 0, o.interpPredictP90 ? "p90" : "ema", o.endFrameMode == 2 ? "async" : o.endFrameMode == 1 ? "double" : "sync",
+        o.gpuGroups ? 1 : 0, o.mistScale, o.tourMatrixAll ? "all" : "heavy",
+        o.endFrameSlack == 3 ? "interp" : o.endFrameSlack == 2 ? "2" : "1", o.frameLimiterGrid ? "grid" : "relative",
+        o.tourDaytimeHour < 0 ? "keep" : std::to_string(o.tourDaytimeHour).c_str(), o.tourWeatherClear ? "clear" : "keep", o.grassBlock ? 1 : 0);
     return buf;
 }
 

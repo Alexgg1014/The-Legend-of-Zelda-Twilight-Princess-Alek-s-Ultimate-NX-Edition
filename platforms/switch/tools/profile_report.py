@@ -3,6 +3,11 @@
 profile_fifo = 1 the GX FIFO worker too, one report per thread).
 
     profile_report.py PROFILE (--elf dusklight.elf [--nm aarch64-none-elf-nm] | --symbols nm.txt) [--top 40]
+                      [--phase t]
+
+720p60 step 3: sampler v3 tags every sample with the main loop's phase (b between frames, s frame start, n normal,
+i interpolated only, t with a sim tick). Each thread's report starts with the share of each phase; --phase keeps only
+the samples of the given phases (e.g. --phase t for the frames with a simulation tick, --phase it for both kinds).
 
 The profile's header gives the NRO base; every address is made relative to it and looked up in the ELF's symbol table
 (nm -C -n --defined-only: the ELF is linked at 0, like the NRO's first byte). Prints:
@@ -39,10 +44,13 @@ def read_symbols(lines):
 
 
 THREAD_NAMES = {"m": "main thread", "f": "GX FIFO worker"}
+PHASE_NAMES = {"b": "between frames", "s": "frame start", "n": "normal frame", "i": "interpolated only",
+               "t": "with a sim tick", "?": "untagged"}
 
 
-def read_tagged(lines):
-    """v1.1-perf-lab: sampler v1 lines are 'pc lr f1 f2' (main thread); v2 lines start with a thread tag (m, f)."""
+def read_phased(lines):
+    """Samples as (thread, phase, (pc, lr, f1, f2)). v1 lines are 'pc lr f1 f2' (main thread), v2 lines start with a
+    thread tag (m, f), v3 lines (720p60 step 3) with a thread tag and a phase tag. No phase tag reads as '?'."""
     base, samples = None, []
     for line in lines:
         if line.startswith("#"):
@@ -51,18 +59,26 @@ def read_tagged(lines):
                 base = int(m.group(1), 16)
             continue
         parts = line.split()
-        tag = "m"
-        if len(parts) == 5:
+        tag, phase = "m", "?"
+        if len(parts) == 6:
+            tag, phase, parts = parts[0], parts[1], parts[2:]
+        elif len(parts) == 5:
             tag, parts = parts[0], parts[1:]
         if len(parts) != 4:
             continue
         try:
-            samples.append((tag, tuple(int(p, 16) for p in parts)))
+            samples.append((tag, phase, tuple(int(p, 16) for p in parts)))
         except ValueError:
             continue
     if base is None:
         raise SystemExit("no 'NRO base' in the profile header")
     return base, samples
+
+
+def read_tagged(lines):
+    """Samples as (thread, (pc, lr, f1, f2)), any sampler version."""
+    base, phased = read_phased(lines)
+    return base, [(t, s) for t, _, s in phased]
 
 
 def read_profile(lines):
@@ -118,6 +134,7 @@ def main(argv=None):
     ap.add_argument("--nm", default="aarch64-none-elf-nm")
     ap.add_argument("--symbols", help="a saved 'nm -C -n --defined-only' listing instead of --elf")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--phase", default="", help="keep only these phase tags (b s n i t), e.g. t or it")
     a = ap.parse_args(argv)
     if a.symbols:
         with open(a.symbols, encoding="utf-8", errors="replace") as f:
@@ -128,16 +145,24 @@ def main(argv=None):
     else:
         ap.error("--elf or --symbols")
     with open(a.profile, encoding="utf-8", errors="replace") as f:
-        base, tagged = read_tagged(f)
+        base, phased = read_phased(f)
     sym = Symbolizer(addrs, names, base)
-    tags = sorted({t for t, _ in tagged})
-    if len(tags) <= 1:
-        report([s for _, s in tagged], sym, a.top)
-        return
+    tags = sorted({t for t, _, _ in phased})
     # v1.1-perf-lab: one report per thread (profile_fifo = 1).
     for tag in tags:
-        print(f"\n######## {THREAD_NAMES.get(tag, tag)} ########")
-        report([s for t, s in tagged if t == tag], sym, a.top)
+        mine = [(p, s) for t, p, s in phased if t == tag]
+        if len(tags) > 1:
+            print(f"\n######## {THREAD_NAMES.get(tag, tag)} ########")
+        phases = collections.Counter(p for p, _ in mine)
+        if set(phases) != {"?"}:
+            # 720p60 step 3: where the main loop was, over all of this thread's samples.
+            total = max(len(mine), 1)
+            print("phases: " + ", ".join(f"{PHASE_NAMES.get(p, p)} {100.0 * c / total:.1f}%"
+                                         for p, c in sorted(phases.items(), key=lambda kv: -kv[1])))
+        if a.phase:
+            mine = [(p, s) for p, s in mine if p in a.phase]
+            print(f"--phase {a.phase}: {len(mine)} samples kept")
+        report([s for _, s in mine], sym, a.top)
 
 
 if __name__ == "__main__":

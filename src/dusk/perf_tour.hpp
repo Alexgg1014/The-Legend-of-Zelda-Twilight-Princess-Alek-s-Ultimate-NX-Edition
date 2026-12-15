@@ -14,6 +14,7 @@
 // (platforms/switch/tools/test-perf-tour.sh).
 #include "dusk/benchmark_report.hpp"
 #include "dusk/fifo_report.hpp"
+#include "dusk/gpu_groups_report.hpp"
 #include "dusk/interp_frames.hpp"
 #include "dusk/perf_report.hpp"
 #include "dusk/shader_prep.hpp"
@@ -65,8 +66,10 @@ struct PlanStep {
 };
 /// One factor at a time, grouped by zone so a zone loads once: each zone measured with the baseline (every axis at
 /// its first value); the heavy zones (class "heavy...") also once per other value of each axis, the rest at baseline.
-/// Without axes: one step per zone, no values.
-std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes);
+/// Without axes: one step per zone, no values. 720p60 step 9: allZones (perf-lab tour_matrix_zones = all) measures
+/// every zone once per other value, not only the heavy ones.
+std::vector<PlanStep> build_plan(std::span<const Zone> base, const std::vector<MatrixAxis>& axes,
+    bool allZones = false);
 /// The plan zones() follows (empty: the plain tour) and the spec the report names.
 void set_plan(std::vector<PlanStep> plan, std::string spec);
 const PlanStep* plan_step(std::size_t index);  ///< nullptr without a matrix
@@ -175,6 +178,19 @@ struct Environment {
     std::string companionLayout;
     bool clocksAvailable = false;
     unsigned cpuMhz = 0, gpuMhz = 0, emcMhz = 0;
+    /// 720p60 step 12: what the scene looked like, so two tours can be compared (not part of same_environment).
+    struct Scene {
+        bool known = false;
+        float daytime = -1.0f;        ///< degrees, 15 per hour (the game's daytime)
+        bool darkWorld = false;       ///< twilight: daytime does not apply
+        int raincnt = 0;              ///< rain drops when the window ended (0 = dry)
+        int raincntAtStart = 0;       ///< rain drops when the window began
+        int diceMode = 0;             ///< the field's random weather: 0 sunny, 1 cloudy, 2-5 rain/thunder
+        std::uint64_t mistFrames = 0; ///< frames of the window that drew the mist
+        double mistQuadsPerFrame = 0.0;
+        float pinnedDaytime = -1.0f;  ///< the tour's pin, < 0 none
+        bool weatherPinned = false;
+    } scene;
 };
 
 struct CpuZone {
@@ -196,10 +212,22 @@ struct ZoneResult {
     std::vector<CpuZone> cpuZones;
     fifo_report::ZoneTimes zoneTimes;
     fifo_report::Window fifo;
+    gpu_groups_report::Window gpuGroups;  ///< 720p60 step 7: written when it has frames
     std::string uniformMismatchSection;
     std::uint64_t framesWithEvent = 0;  ///< frames of the window with an event running
     std::uint64_t framesWithUiVisible = 0;
+    std::uint64_t uiLayerReusedFrames = 0;
+    /// 720p60 step 14: the console's power draw over the window (battery fuel gauge, dusk/power_probe.hpp).
+    struct Power {
+        bool available = false;
+        std::uint64_t samples = 0;
+        double dischargeMw = 0.0;      ///< mean power drawn from the battery (0 while charging)
+        double currentMa = 0.0;        ///< mean current, as the gauge signs it (negative = discharging)
+        double voltageV = 0.0;         ///< mean cell voltage
+        std::uint64_t chargingSamples = 0;  ///< > 0: on the charger for part of the window (power not comparable)
+    } power;  ///< 720p60 step 12: async frames over a reused RmlUi layer (FPS counter)
     Interpolation interp;
+    frame_kind_waits::Counters frameKinds;  ///< 720p60 step 0: over the measurement window
     Loading loading;
     Environment env;
     // V1-c1: every frame of the window (frame_telemetry.hpp) and the GPU timing state.
@@ -233,6 +261,9 @@ struct TourReport {
     std::string interpRequestedMode, interpQuality;
     bool predictiveInterpolation = false;
     std::string uniformReuseModeAtStart;
+    // 720p60 step 5: the AURORA_FIFO_FAST_* mask in effect at the start (aurora_gx_get_fifo_fast): what was asked
+    // for, less UNIFORM_IN_PLACE when the staging slots are not CPU-cached. -1: not read.
+    int fifoFastAtStart = -1;
     bool pipelineMemo = false;
     // V1-rc5: Minimal HUD hides the field minimap, which redraws itself every frame (~800 GX draws in Castle
     // Town): a tour with it off is not comparable with one with it on (the "H35 -> rc4 FIFO regression" was this).

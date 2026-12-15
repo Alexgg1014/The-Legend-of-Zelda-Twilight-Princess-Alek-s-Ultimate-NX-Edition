@@ -22,7 +22,8 @@ namespace dusk::perf {
 //                              (AURORA_FIFO_FAST_UNIFORM_IN_PLACE: uniforms built in place in the staging slot)
 //   dk_skip_present_clear = 1  the present's colour clear left out when the picture covers the image
 //   dk_zcull = 1               the queue's zcull (COS_DK_ZCULL); SwitchWakerHD saw depth-biased decals lose tiles
-//   dk_compression = 1         hardware compression of colour render targets (COS_DK_COMPRESSION)
+//   dk_compression = 0         hardware compression of colour render targets (COS_DK_COMPRESSION), on by default
+//                              since 720p60 step 8
 // ---------------------------------------------------------------------------------------------
 
 enum class GpuTiming : std::uint8_t {
@@ -47,8 +48,9 @@ struct LabOptions {
     unsigned stressIntervalMs = 2000;
     bool stressLadder = false;  // false: the DRS steps; true: 900 -> 720 -> 540 rows absolute
     // FIFO-opt: Aurora's GX FIFO fast paths (aurora_gx_set_fifo_fast), AURORA_FIFO_FAST_* bits.
-    // fifo_fast = off | all | a list of bind, idx, urep, pipe, pop (or 0-31). Off by default.
-    unsigned fifoFast = 0;
+    // fifo_fast = off | all | a list of bind, idx, urep, pipe, pop (or 0-31). 720p60 step 5: all by default, as in
+    // Aurora (normal users never read perf-lab.ini); Aurora still drops urep unless the staging slots are cached.
+    unsigned fifoFast = 31;
     // hud_fast: the minimap is redrawn only when its inputs change (d_map.cpp). rc9: on by default.
     bool hudFast = true;
     // minimap_pan: the minimap's path is rendered once with a margin and panned (d_map.cpp). V1-rc10: on by
@@ -135,6 +137,50 @@ struct LabOptions {
     // governor has stalled -- rc11), 1, 2, or 3 = adaptive (rc10's SwapGovernor, for measuring only)
     // (1 while the frame's work fits 60, 2 when it does not: frame_telemetry.cpp, swap_adaptive).
     unsigned swapInterval = 0;
+    // 1.2.0-beta.1: audio_play_wait = 1 -- SDL's audio thread waits, holding the device lock, until the buffer it just
+    // queued plays (1.1.x); 0 (the beta's default) returns at once and leaves the wait to WaitDevice, outside the lock
+    // (cmake/SwitchSdlOverlay.cmake). interp_predict = ema | p90 (the beta's default): game_clock.cpp. Both can change
+    // while the game runs.
+    bool audioPlayWait = false;
+    bool interpPredictP90 = true;
+    // 720p60 steps 1-2: end_frame_mode = sync | double | async -- how aurora_end_frame hands the frame's command stream
+    // to the FIFO worker (aurora_gx_set_end_frame_mode): 0 sync (one buffer, as before), 1 double (a second buffer
+    // swapped in before the wait; the wait itself unchanged), 2 async (the worker begins and ends the frame; the game
+    // thread waits only for the frame before, deko3d only). Can change while the game runs
+    // (tour_matrix = end_frame_mode:sync,async). 720p60 step 6: async by default, as in Aurora (normal users never
+    // read perf-lab.ini); a refused value keeps it.
+    unsigned endFrameMode = 2;
+    // 720p60 step 7: gpu_groups -- the painter's draw phases (GX_DEBUG_GROUP, m_Do_graphic.cpp) insert a GX debug
+    // marker before and after each, so that deko3d's GPU timestamps split the frame's GPU time by phase; the tour
+    // reports it per zone (gpu_groups). Off by default (a few dozen marker commands a frame). Read at start-up and
+    // after a tour (restore_lab).
+    bool gpuGroups = false;
+    // 720p60 step 9: mist_scale = 1 | 2 | 4 -- the mist (d_kankyo_rain.cpp drawCloudShadow, the cloud packet's quads)
+    // drawn into an offscreen target of 1/scale the render size, then composited once; 1 = drawn over the picture as
+    // before. Can change while the game runs (tour_matrix = mist_scale:1,2,4). 4 by default since build 720p60-14
+    // (step 9 tour: Kakariko 56.3 -> 59.8 FPS, GPU -4.45 ms; no difference seen on the console), as g_duskMistScale.
+    unsigned mistScale = 4;
+    // 720p60 step 9: tour_matrix_zones = heavy | all -- which zones the tour matrix measures once per value: the heavy
+    // ones (as since V1-rc9) or every zone (the mist is in South Faron Woods and Kakariko, medium zones).
+    bool tourMatrixAll = false;
+    // 720p60 step 10: end_frame_slack = 1 | 2 | interp -- how far the game thread may run ahead of the FIFO worker at an
+    // async end of frame (aurora_gx_set_frame_slack, set per frame by m_Do_main.cpp): 1 frame (as since step 2), 2,
+    // or 2 only at the end of a frame that exists only because of interpolation (the next one runs a simulation tick,
+    // whose GXDrawDone catches the worker up). interp by default; can change while the game runs.
+    unsigned endFrameSlack = 3;  // 1, 2, or 3 = interp
+    // 720p60 step 11: frame_limiter = grid | relative -- the cap's limiter in the main loop (m_Do_main.cpp): on a fixed
+    // grid, a late frame made up by the next one, at most one period of debt (dusk/frame_pacing.hpp), or as before
+    // (each frame at least 1/cap after the previous sleep). grid by default; can change while the game runs.
+    bool frameLimiterGrid = true;
+    // 720p60 step 16: grass_block = 1 | 0 -- grass and flowers send each blade as one block of vertex bytes
+    // (GXVertexBlock, d_grass.inc / d_flower.inc) or, at 0, one GX call per attribute per vertex as before. 1 by
+    // default; can change while the game runs (g_duskGrassBlock).
+    bool grassBlock = true;
+    // 720p60 step 12: the performance tour pins the scene so two tours compare: tour_daytime = keep | 0..23 (the hour,
+    // where time passes in the room; stages with a fixed time keep it), 12 by default; tour_weather = keep | clear
+    // (the field's random weather held sunny), clear by default. Read when a tour starts.
+    int tourDaytimeHour = 12;  // -1 = keep
+    bool tourWeatherClear = true;
     std::string unknown;        // keys or values not understood, for the log
 };
 
