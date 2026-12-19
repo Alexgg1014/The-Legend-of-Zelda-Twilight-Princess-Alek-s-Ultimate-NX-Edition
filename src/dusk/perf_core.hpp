@@ -33,7 +33,8 @@ enum class GpuTiming : std::uint8_t {
 };
 
 struct LabOptions {
-    GpuTiming gpuTiming = GpuTiming::Auto;
+    // renut.8: always, so the 30 s heartbeat says what the GPU took in normal play (frame_telemetry window line).
+    GpuTiming gpuTiming = GpuTiming::Always;
     // Render-target sets Aurora keeps while DRS Auto or the stress mode runs (0 = recreate on
     // every change, the pre-V1-c1 behaviour; at most 6).
     unsigned rtPool = 4;
@@ -108,10 +109,22 @@ struct LabOptions {
     bool modLibCache = true;
     // V1-rc9: tour_matrix = key:v1,v2; key:v1,v2 -- the Performance Tour measures the heavy zones once per value
     // (perf_tour.hpp, parse_matrix), switching the keys at run time. Empty: the plain tour.
-    std::string tourMatrix;
+    // renut.8: by default the tour measures Balanced (its baseline) against Performance, and the skeleton LOD on
+    // against off, in the heavy zones, all at GPU 384 (tour_gpu) -- Alex's target: stock CPU, GPU 384, 720p, Twilit.
+    std::string tourMatrix = "preset:balanced,performance; anim_lod:1,0";
     // v1.1-perf-lab: tour_zones = extended -- the Performance Tour's four zones, then Castle Town, South Faron Woods,
     // Kakariko, Zora's Domain, Lake Hylia and the Forest Temple (perf_tour.cpp). standard: the four.
     bool tourExtended = false;
+    // renut.8: tour_zones = heavy -- the five places where the frame rate falls (Hyrule Field, Castle Town, Outside
+    // Castle Town West, Kakariko, Ordon), the default; standard / extended turn it off.
+    bool tourHeavy = true;
+    // renut.8: tour_gpu = 384 | 460 | keep -- the GPU level the tour runs at (gpu_level for its length), 384 by default.
+    int tourGpuLevel = 1;
+    // renut.8: anim_lod = 1 | 0 -- skeleton LOD for far and hidden actors (anim_lod.hpp). Can change while the game runs.
+    bool animLod = true;
+    // renut.8: preset = balanced | performance | quality -- only as a tour matrix axis: the profile applied as a
+    // non-persistent override for the measurement (perf_profile_apply.hpp). -1 = none.
+    int preset = -1;
     // v1.1-perf-lab: mallinfo_guard = warmup -- the 2 s low-memory guard (session_log.cpp) calls mallinfo() only while
     // the background shader warmup has recipes left; always = every 2 s, as before. Can change while the game runs.
     bool mallinfoGuardWarmupOnly = true;  // v1.1-beta2: warmup by default
@@ -131,6 +144,15 @@ struct LabOptions {
     // V1-rc8: the cores the game's OS threads may run on (OSThread.cpp pins them to core 1, the FIFO worker's
     // core). logic_core = 0 | 1 | 0,1 | 0,2 ... (0 here = keep core 1). swap_interval = 1 | 2 (0 = leave it).
     unsigned logicCoreMask = 0;
+    // renut-lab (Renut base docs, port 758 / NFSMW): the FIFO worker's cores. 0 = auto: cores 1 and 3, starting on 3,
+    // when the process owns core 3, else Aurora's default (core 1); a mask of cores 1-3 otherwise (fifo_core = 1 | 3 | 1,3).
+    unsigned fifoCoreMask = 0;
+    // renut-lab: the frame limiter's wait. true = one kernel sleep (svcSleepThread); false = SDL_DelayPrecise, which
+    // sleeps in 1 ms steps and spins the last stretch on the game's core (limiter_sleep = kernel | sdl).
+    bool limiterKernelSleep = true;
+    // renut-lab (Renut base docs, port 159): closing from HOME goes through the game's own shutdown (appletLockExit:
+    // the request reaches SDL as a quit) -- home_close = clean | system.
+    bool homeCloseClean = true;
     // V1-rc8: texture-replacement cache budget in MB (aurora_gx_set_texrep_budget_mb), 64-2048; 0 = default.
     unsigned texrepBudgetMb = 0;
     // swap_interval: 0 = auto (2 without interpolation; with it, 1 while interpolating and 2 while the interpolation

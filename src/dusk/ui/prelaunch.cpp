@@ -15,6 +15,7 @@
 #include "mod_updates.hpp"
 #ifdef __SWITCH__
 #include "dusk/self_update.hpp"
+#include "dusk/hd_pack/hd_pack.hpp"
 #endif
 #include "modal.hpp"
 #include "mods_window.hpp"
@@ -1422,6 +1423,7 @@ void Prelaunch::build_menu_buttons() {
             }
         });
         apply_intro_animation(mMenuButtons.back()->root(), "delay-3");
+
 #endif
 
         mMenuButtons.push_back(std::make_unique<Button>(menuList, "Quit"));
@@ -1616,6 +1618,7 @@ void Prelaunch::update() {
             sUpdateMenuButton->set_text(label);
         }
     }
+    dusk::hd_pack::poll();  // hd-pack-lab: the installer's button is in the Mods window (mods_window.cpp)
     if (mUpdateStatus != nullptr && mUpdateMessage != nullptr) {
         // V1-rc8: the in-app updater's state (self_update.cpp). Quiet unless there is something to say.
         using dusk::self_update::State;

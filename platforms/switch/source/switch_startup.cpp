@@ -301,6 +301,11 @@ bool begin_session() {
   // the other cores as they start.
   svcSetThreadCoreMask(threadGetCurHandle(), 0, 1u << 0);
 
+  // renut-lab (Renut base docs, port 159): closing from HOME becomes an exit request (appletMainLoop -> SDL quit ->
+  // AURORA_EXIT) that runs the game's own shutdown -- config, mods, the updater's replacement -- instead of the
+  // process being ended where it stands. perf-lab.ini home_close = system unlocks it again (frame_telemetry.cpp).
+  appletLockExit();
+
   ensure_data_root();
   return true;
 }
@@ -352,6 +357,7 @@ extern "C" bool aleks2_relaunch_on_exit(void) {
 // takes back everything -- threads, mappings, sessions, transfer memory -- at once. exit_mode=loader skips this
 // (the rc11 path: release, audit, then return or end), for testing only.
 extern "C" void aleks2_end_process_on_quit(void) {
+  appletUnlockExit();  // renut-lab: begin_session's lock; the shutdown it waited for has run
   if (g_duskExitMode == 1 || s_relaunchRequested) {
     aleks2_exit_trace("exit: going on to the loader path (exit_mode loader or a relaunch)");
     return;

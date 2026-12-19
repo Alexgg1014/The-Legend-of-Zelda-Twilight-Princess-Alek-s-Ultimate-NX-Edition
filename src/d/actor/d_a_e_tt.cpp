@@ -179,7 +179,7 @@ int daE_TT_c::getCutType() {
     }
 }
 
-void daE_TT_c::damage_check() {
+DUSK_NOINLINE void daE_TT_c::damage_check() {
     if (mDamageCooldownTimer == 0) {
         mStts.Move();
 
@@ -474,7 +474,7 @@ void daE_TT_c::setDeathFootEffect() {
     }
 }
 
-bool daE_TT_c::checkPlayerSearch() {
+DUSK_NOINLINE bool daE_TT_c::checkPlayerSearch() {
     if (field_0x6d4 && current.pos.absXZ(home.pos) > field_0x6d4 + 300.0f ||
         fopAcM_searchPlayerDistance(this) > l_HIO.player_detection_range + 300.0f ||
         fopAcM_otherBgCheck(this, daPy_getPlayerActorClass()))

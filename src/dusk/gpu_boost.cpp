@@ -22,13 +22,16 @@ using clock = std::chrono::steady_clock;
 struct BoostConfig {
     u32 id;
     u32 gpuMHz;
+    u32 emcMHz;
 };
 constexpr BoostConfig kConfigs[] = {
-    {0, 0},              // Off
-    {0x00020004, 384},   // CPU 1020, GPU 384, EMC 1331.2 MHz
-    {0x92220008, 460},   // CPU 1020, GPU 460.8, EMC 1331.2 MHz
+    {0, 0, 1331},              // Off
+    {0x00020004, 384, 1331},   // CPU 1020, GPU 384, EMC 1331.2 MHz
+    {0x92220008, 460, 1331},   // CPU 1020, GPU 460.8, EMC 1331.2 MHz
+    // renut-lab: the same GPU with the memory at 1600 (the main thread waits on memory a lot: Renut base docs). An
+    // official configuration; the verification below undoes it if the clocks are not these.
+    {0x92220007, 460, 1600},
 };
-constexpr u32 kEmcMHz = 1331;
 
 GpuBoostLevel s_appliedLevel = GpuBoostLevel::Off;
 int s_labLevel = -1;  // perf-lab.ini gpu_level: -1 = the setting
@@ -153,8 +156,9 @@ void tick() {
         s_verifyPending = false;
         unsigned cpu = 0, gpu = 0, emc = 0;
         clocks_mhz(cpu, gpu, emc);
-        if (emc != 0 && emc != kEmcMHz) {
-            Log.warn("GPU boost: the memory clock is {} MHz, not {}: undone", emc, kEmcMHz);
+        const u32 wantEmc = kConfigs[static_cast<int>(s_appliedLevel)].emcMHz;
+        if (emc != 0 && emc != wantEmc) {
+            Log.warn("GPU boost: the memory clock is {} MHz, not {} (GPU {} MHz): undone", emc, wantEmc, gpu);
             s_steppedAside = true;
             give_back("memory clock moved");
         } else if (gpu != 0 && gpu != kConfigs[static_cast<int>(s_appliedLevel)].gpuMHz) {

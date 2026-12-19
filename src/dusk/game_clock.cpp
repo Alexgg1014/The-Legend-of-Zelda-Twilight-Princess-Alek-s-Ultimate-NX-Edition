@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -51,6 +52,7 @@ constexpr int kMaxSimTicksPerFrame = static_cast<int>(aurora::time::kMaximumTime
 constexpr float kFrameTimeEmaWeight = 0.2f;
 constexpr float kPredictMargin = 0.85f;
 float s_avgFrameSeconds = 0.f;
+bool s_reseedAvgFrame = false;  // hd-pack-lab: a probe started; the next sample replaces the EMA
 bool s_skipFrameTimeSample = false;
 
 // aleks2 (1.2.0-beta.1): interp_predict = p90 (perf-lab.ini; the beta's default). The EMA above
@@ -68,7 +70,14 @@ bool s_lastFrameInterpOnly = false;
 // 720p60 step 7b: the way out of a prediction that rejects every frame (interp_probe.hpp).
 dusk::interp_probe::Probe s_probe;
 
+// hd-pack-lab: a gap longer than two sim ticks is a hitch (a load, texture streaming, a menu), not what an
+// interpolated frame costs; in the ring it held the p90 at 85-178 ms and rejected every interpolated frame.
+constexpr float kHitchSeconds = 2.0f * kSimPeriod;
+static_assert(dusk::interp_probe::kProbeFrames >= kInterpCostMinSamples + 2,
+              "a probe must leave enough samples for the p90 after the discarded ones");
+
 void note_interp_cost(float seconds) {
+    if (seconds > kHitchSeconds) return;
     s_interpCost[s_interpCostNext] = seconds;
     s_interpCostNext = (s_interpCostNext + 1) % kInterpCostRing;
     s_interpCostCount = std::min(s_interpCostCount + 1, kInterpCostRing);
@@ -210,9 +219,11 @@ const FrameTiming& advance_impl() {
         if (s_skipFrameTimeSample) {
             s_skipFrameTimeSample = false;  // the gap was a predictive sleep, not a frame
         } else if (gapSeconds > 0.f && gapSeconds < 0.25f) {
-            s_avgFrameSeconds = s_avgFrameSeconds <= 0.f ?
-                                    gapSeconds :
-                                    s_avgFrameSeconds + (gapSeconds - s_avgFrameSeconds) * kFrameTimeEmaWeight;
+            // hd-pack-lab: hitches enter the EMA as two ticks at most (see kHitchSeconds).
+            const float sample = std::min(gapSeconds, kHitchSeconds);
+            s_avgFrameSeconds = s_avgFrameSeconds <= 0.f || std::exchange(s_reseedAvgFrame, false) ?
+                                    sample :
+                                    s_avgFrameSeconds + (sample - s_avgFrameSeconds) * kFrameTimeEmaWeight;
             if (s_lastFrameInterpOnly) {
                 note_interp_cost(gapSeconds);  // 1.2.0-beta.1: the interval of an interpolated-only frame
             }
@@ -359,6 +370,9 @@ const FrameTiming& advance_impl() {
             // 720p60 step 7b: a long run of rejects starts a probe; its frames refill the p90 ring.
             if (s_probe.on_reject()) {
                 s_interpCostCount = 0;
+                // hd-pack-lab: the EMA froze during the rejects (each of their samples is discarded), so it is
+                // the stale estimate too: the next sample seeds it again (probe frames are never rejected).
+                s_reseedAvgFrame = true;
                 const unsigned long long n = s_probe.probes;
                 if (n <= 3 || (n & (n - 1)) == 0)  // the first few, then at powers of two
                     DuskLog.info("interp: {} predictive rejects in a row (prediction {:.1f} ms); drawing {} interpolated "

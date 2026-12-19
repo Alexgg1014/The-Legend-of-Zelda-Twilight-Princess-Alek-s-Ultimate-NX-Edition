@@ -38,6 +38,7 @@
 bool g_duskArgShield = true;
 // V1-rc16: perf-lab.ini hook_fast (frame_telemetry.cpp); on unless it says 0. The dispatch's lookup cache and early-outs.
 bool g_duskHookFast = true;
+uint64_t g_duskModsLiveNs = 0;  // renut-lab: mods' callback time on the game thread, sampled 1 in 64, ever growing
 // V1-PGO: perf-lab.ini hook_fast = verify. The cache is used, but every hit is checked against the registry; a cached
 // slot that differs is logged (the first 16) and the registry's used. Diagnosis for the PGO build's Dawnlight crash.
 bool g_duskHookVerify = false;
@@ -78,8 +79,9 @@ struct ScopedModCpu {
     }
     ~ScopedModCpu() {
         if (context != nullptr) {
-            const uint64_t ns = (now_ns() - start) * kSampleEvery;
+            const uint64_t ns = (now_ns() - start) * kSampleEvery * 2;  // renut-lab: half the samples (below)
             cpu_profile_add(context, ns);
+            g_duskModsLiveNs += ns;  // renut-lab: the FPS counter's live "mods" figure (ui/overlay.cpp)
             if (slotSink != nullptr) {
                 *slotSink += ns;
             }
@@ -813,7 +815,7 @@ struct SlotTimer {
     uint64_t start;
     ~SlotTimer() {
         if (sampled) {
-            slot.dispatchNs += (now_ns() - start) * kSampleEvery;
+            slot.dispatchNs += (now_ns() - start) * kSampleEvery * 2;
         }
     }
 };
@@ -840,9 +842,15 @@ ModResult hook_dispatch_pre(
     if (g_duskHookFast && slot.pre.empty() && slot.replace.replaceCallback == nullptr) {
         return MOD_OK;
     }
-    const bool sampled = gameThread && (slot.preTick++ % kSampleEvery) == 0;
-    const uint64_t t0 = sampled ? now_ns() : 0;
-    const SlotTimer timer{slot, sampled, t0};
+    // renut-lab: a sampled call times either the whole dispatch or its callbacks one by one, never both. Timing the
+    // callbacks inside a timed dispatch added their timers' own cost to "dispatcher" (console 2026-12-16: 2.5-3.3
+    // ms a frame with Twilit, most of it the clock reads of the sampled calls, x64). Each kind is half the samples.
+    const uint32_t tick = slot.preTick++;
+    const bool sampledCall = gameThread && (tick % kSampleEvery) == 0;
+    const bool sampled = sampledCall && ((tick / kSampleEvery) & 1) != 0;       // callbacks
+    const bool sampledWhole = sampledCall && ((tick / kSampleEvery) & 1) == 0;  // the whole dispatch
+    const uint64_t t0 = sampledWhole ? now_ns() : 0;
+    const SlotTimer timer{slot, sampledWhole, t0};
     const ArgShield shield{args, g_duskArgShield};  // V1-rc9: args[0] is a copy here (arg_shield.hpp)
     for (auto& hook : slot.pre) {
         if (hook.callback == nullptr) {
@@ -982,8 +990,11 @@ ModResult hook_dispatch_post(ModContext*, void* fnAddr, void* args, void* retval
     if (slot.post.empty()) {
         return MOD_OK;  // V1-rc9: most targets have only pre hooks
     }
-    const bool sampled = gameThread && (slot.postTick++ % kSampleEvery) == 0;
-    const SlotTimer timer{slot, sampled, sampled ? now_ns() : 0};
+    const uint32_t tick = slot.postTick++;
+    const bool sampledCall = gameThread && (tick % kSampleEvery) == 0;
+    const bool sampled = sampledCall && ((tick / kSampleEvery) & 1) != 0;       // callbacks (see the pre side)
+    const bool sampledWhole = sampledCall && ((tick / kSampleEvery) & 1) == 0;  // the whole dispatch
+    const SlotTimer timer{slot, sampledWhole, sampledWhole ? now_ns() : 0};
     const ArgShield shield{args, g_duskArgShield};
     for (auto& hook : slot.post) {
         if (hook.postCallback != nullptr) {

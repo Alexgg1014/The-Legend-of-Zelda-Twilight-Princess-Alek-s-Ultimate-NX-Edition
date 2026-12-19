@@ -512,11 +512,11 @@ s32 JUTResFont::getWidth() const {
     return mInf1Ptr->width;
 }
 
-s32 JUTResFont::getAscent() const {
+DUSK_NOINLINE s32 JUTResFont::getAscent() const {
     return mInf1Ptr->ascent;
 }
 
-s32 JUTResFont::getDescent() const {
+DUSK_NOINLINE s32 JUTResFont::getDescent() const {
     return mInf1Ptr->descent;
 }
 

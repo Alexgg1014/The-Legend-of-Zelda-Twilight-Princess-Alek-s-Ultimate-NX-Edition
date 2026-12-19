@@ -173,6 +173,9 @@ function(aleks2_finish_static_mods)
             VERBATIM)
     target_sources(dusk_internal PRIVATE "${_symbols}")
     set_source_files_properties("${_symbols}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    # renut.9: its weak `char` declarations name functions and vtables by their mangled names; LTO's symbol merging
+    # refuses a function redeclared as a variable, so this one file stays out of LTO (an ordinary object).
+    set_source_files_properties("${_symbols}" PROPERTIES COMPILE_OPTIONS "-fno-lto")
 
     # H36: the Luau probe, packed for the card, whenever the Luau runtime is in the build.
     # It goes to switch-test-mods/, not switch-mods/: that folder is what a player copies,

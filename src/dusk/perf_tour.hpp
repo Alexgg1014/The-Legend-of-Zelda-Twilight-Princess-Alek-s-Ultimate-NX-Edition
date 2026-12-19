@@ -46,6 +46,8 @@ std::span<const Zone> base_zones();  ///< the four zones (ten with set_extended)
 /// v1.1-perf-lab: perf-lab.ini tour_zones = extended -- the four zones, then six more kinds of place. Set before
 /// set_plan; base_zones() and zones() follow it.
 void set_extended(bool extended);
+/// renut.8: perf-lab tour_zones = heavy (default) -- five heavy places; wins over set_extended.
+void set_heavy(bool heavy);
 
 /// V1-rc9: perf-lab.ini tour_matrix = "key:v1,v2; key:v1,v2" -- one toggle per axis, its values in order, the first
 /// being the baseline. Malformed axes are left out and named in `notes`.

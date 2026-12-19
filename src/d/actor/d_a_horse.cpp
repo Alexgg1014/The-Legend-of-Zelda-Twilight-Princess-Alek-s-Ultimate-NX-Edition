@@ -1491,7 +1491,7 @@ void daHorse_c::acceptPlayerRide() {
     }
 }
 
-void daHorse_c::setStickData() {
+DUSK_NOINLINE void daHorse_c::setStickData() {
     s16 stick_angle;
     if (checkStateFlg0(daHorse_FLG0(FLG0_RODEO_MODE | FLG0_UNK_10000000))) {
         field_0x16c2 = 2000;
@@ -3315,7 +3315,7 @@ void daHorse_c::resetNeckAnime() {
     }
 }
 
-void daHorse_c::setLashCnt() {
+DUSK_NOINLINE void daHorse_c::setLashCnt() {
     if (checkEndResetStateFlg0(ERFLG0_UNK_8) && checkStateFlg0(FLG0_UNK_1)) {
         dComIfGp_getVibration().StartShock(VIBMODE_S_POWER4, 1, cXyz(0.0f, 1.0f, 0.0f));
 

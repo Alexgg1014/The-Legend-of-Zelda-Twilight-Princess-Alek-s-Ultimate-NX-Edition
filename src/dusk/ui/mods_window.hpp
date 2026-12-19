@@ -56,6 +56,8 @@ private:
     std::string mFocusQueueId;
     Selection mSelection = Selection::Online;
     uint64_t mUpdateGeneration = 0;
+    Button* mHdPackButton = nullptr;  // hd-pack-lab: Storm's Dusklight HD pack (hd_pack.cpp), Switch only
+    std::string mHdPackLabel;
     std::unordered_set<std::string> mExpandedChangelogs;
     bool mFocusSelectedMod = false;
     ContextMenu::Binding mContextMenu;

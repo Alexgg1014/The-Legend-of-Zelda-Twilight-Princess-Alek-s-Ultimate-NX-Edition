@@ -44,6 +44,8 @@ private:
     std::string mPassiveShape;
     clock::time_point mPassiveShapeSince{};
     std::string mFpsLabel;
+    uint64_t mModsNsAtLabel = 0;    // renut-lab: g_duskModsLiveNs at the last label
+    uint64_t mFramesSinceLabel = 0;
     bool mFpsLabelChanged = false;
 };
 

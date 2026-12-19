@@ -32,6 +32,8 @@
 #include "dusk/interp/material.h"
 #include "dusk/logging.h"
 #include "dusk/version.hpp"
+#include "dusk/actor_cost.hpp"
+#include "dusk/anim_lod.hpp"
 #endif
 
 DUSK_GAME_DATA u8 mDoExt::CurrentHeapAdjustVerbose;
@@ -341,6 +343,7 @@ static void mDoExt_modelDiff(J3DModel* i_model) {
 }
 
 void mDoExt_modelUpdate(J3DModel* i_model) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Anim});  // renut-lab: actor cost breakdown
     modelMtxErrorCheck(i_model);
 
     J3DModelData* model_data = i_model->getModelData();
@@ -359,6 +362,7 @@ void mDoExt_modelUpdate(J3DModel* i_model) {
 }
 
 void mDoExt_modelUpdateDL(J3DModel* i_model) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Anim});  // renut-lab: actor cost breakdown
     modelMtxErrorCheck(i_model);
 
     J3DModelData* model_data = i_model->getModelData();
@@ -1538,11 +1542,17 @@ void mDoExt_McaMorf::entryDL() {
 }
 
 void mDoExt_McaMorf::modelCalc() {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Anim});  // renut-lab: actor cost breakdown
     if (mpModel != NULL) {
         if (mpAnm != NULL) {
             mpAnm->setFrame(mFrameCtrl.getFrame());
         }
 
+#if TARGET_PC
+        if (dusk::anim_lod::skip(mpModel)) {  // renut.8: far or hidden actor, pose kept one more tick (anim_lod.hpp)
+            return;
+        }
+#endif
         mpModel->getModelData()->getJointNodePointer(0)->setMtxCalc(this);
         mpModel->calc();
     }
@@ -1824,11 +1834,17 @@ void mDoExt_McaMorfSO::entryDL() {
 }
 
 void mDoExt_McaMorfSO::modelCalc() {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Anim});  // renut-lab: actor cost breakdown
     if (mpModel != NULL) {
         if (mpAnm != NULL) {
             mpAnm->setFrame(mFrameCtrl.getFrame());
         }
 
+#if TARGET_PC
+        if (dusk::anim_lod::skip(mpModel)) {  // renut.8: far or hidden actor, pose kept one more tick (anim_lod.hpp)
+            return;
+        }
+#endif
         mpModel->getModelData()->getJointNodePointer(0)->setMtxCalc(this);
         mpModel->calc();
     }
@@ -2205,6 +2221,7 @@ void mDoExt_McaMorf2::entryDL() {
 }
 
 void mDoExt_McaMorf2::modelCalc() {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Anim});  // renut-lab: actor cost breakdown
     if (mpModel != NULL) {
         if (mpAnm != NULL) {
             mpAnm->setFrame(mFrameCtrl.getFrame());
@@ -2214,6 +2231,11 @@ void mDoExt_McaMorf2::modelCalc() {
             field_0x40->setFrame(mFrameCtrl.getFrame());
         }
 
+#if TARGET_PC
+        if (dusk::anim_lod::skip(mpModel)) {  // renut.8: far or hidden actor, pose kept one more tick (anim_lod.hpp)
+            return;
+        }
+#endif
         mpModel->getModelData()->getJointNodePointer(0)->setMtxCalc(this);
         mpModel->calc();
     }

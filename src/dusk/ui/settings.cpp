@@ -11,6 +11,7 @@
 #include "saves_window.hpp"
 #include "touch_controls_editor.hpp"
 #include "ui.hpp"
+#include "dusk/four_cores.hpp"
 #include "dusk/dev_mode.hpp"
 #include <aurora/shader_cache.h>
 
@@ -163,7 +164,7 @@ constexpr std::array kInterpolationModes = {
 };
 
 constexpr std::array<const char*, 2> kInterpQualityModes = {"Fast", "Fancy"};
-constexpr std::array<const char*, 3> kGpuBoostLevels = {"Off", "384 MHz", "460.8 MHz"};  // v1.1
+constexpr std::array<const char*, 4> kGpuBoostLevels = {"Off", "384 MHz", "460.8 MHz", "460.8 MHz + RAM 1600"};  // v1.1; renut-lab
 
 constexpr std::array kAudioOutputModeNames = {
     "Stereo (Speakers)",
@@ -1191,9 +1192,11 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
                     "handheld with deko3d (540p with Vulkan), 540p in Flip Grip."
                     "<br/><b>Performance</b>: Fast interpolation capped at 60 with predictive "
                     "skipping, 1x shadows, Classic bloom, no depth of field or water refraction. "
-                    "Auto resolution: 720p docked, 540p handheld."
-                    "<br/><br/>Every profile runs at the console's stock clocks; GPU Boost (below) is "
-                    "a separate choice."
+                    "Auto resolution: 720p docked, 540p handheld. Turns GPU Boost to 460.8 MHz + RAM "
+                    "1600 and, with Twilit Essentials active, applies its Switch preset."
+                    "<br/><br/>Balanced sets GPU Boost to 384 MHz (RAM stock) and, with Twilit Essentials "
+                    "active, applies its Switch preset; Quality leaves it as it is. The CPU "
+                    "stays at its stock clock in every profile."
                     "<br/><br/>These are goals, not guarantees: 60 is only reached where the "
                     "console keeps up. The render thread at stock clocks is the limit in towns, "
                     "caves and Castle Town; no profile changes that, a CPU overclock does. "
@@ -1210,7 +1213,9 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
             "In handheld mode, asks the console for one of its official GPU profiles instead of the usual "
             "307 MHz. This is not an overclock -- the system offers these profiles -- but they use more battery "
             "and the console runs warmer.<br/><br/><b>384 MHz</b> gives most of the gain for the least battery; "
-            "<b>460.8 MHz</b> adds little on top, because the memory clock stays the same.<br/><br/>Off by "
+            "<b>460.8 MHz</b> adds little on top, because the memory clock stays the same. <b>460.8 MHz + RAM 1600</b> "
+            "also raises the memory to its docked clock (experimental: it helps the game's own thread, which waits on "
+            "memory, and costs more battery).<br/><br/>Off by "
             "default: the profiles are designed for stock clocks. Docked play is unaffected. If a clock tool "
             "such as sys-clk is setting the clocks, this steps aside.");
 #endif
@@ -1578,6 +1583,75 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
             });
 #endif
 #endif
+#ifdef __SWITCH__
+        // renut.9: four CPU cores when started from a forwarder (src/dusk/four_cores.hpp).
+        leftPane.register_control(
+            leftPane.add_select_button({
+                .key = "Four CPU Cores (Forwarder)",
+                .getValue = [] { return Rml::String{dusk::four_cores::enabled() ? "On" : "Off"}; },
+                .isModified = [] { return !dusk::four_cores::enabled(); },
+            }),
+            rightPane, [](Pane& pane) {
+                for (const bool on : {true, false}) {
+                    pane.add_button({
+                                  .text = on ? "On" : "Off",
+                                  .isSelected = [on] { return dusk::four_cores::enabled() == on; },
+                              })
+                        .on_pressed([on] {
+                            mDoAud_seStartMenu(kSoundItemChange);
+                            dusk::four_cores::set_enabled(on);
+                        });
+                }
+                pane.add_rml(Rml::String{
+                    "The homebrew menu gives a game three of the console's four CPU cores. Started from a forwarder "
+                    "(Sphaira: select the game in its homebrew list and choose <b>Install Forwarder</b>, then start "
+                    "it from the HOME menu), the game asks for the fourth: the first launch writes the request, the "
+                    "next one has four cores, and the graphics FIFO thread moves to the fourth core."
+                    "<br/><br/><b>On</b> (default). <b>Off</b>: the request is removed; three cores from the next "
+                    "launch.<br/><br/>Now: <b>" + dusk::ui::escape(dusk::four_cores::status()) + "</b>"});
+            });
+#endif
+        // renut.8: the heavy Performance Tour for everyone (developer mode keeps its own row below).
+        if (!dusk::dev_mode()) {
+            auto describeHeavyTour = [](Pane& pane) {
+                pane.clear();
+                std::string why;
+                const bool ready = dusk::benchmark::can_start_tour(why);
+                pane.add_text(ready ? "Ready." : Rml::String{why});
+                pane.add_rml(Rml::String{
+                    "<br/>Visits Hyrule Field, Castle Town's centre, Outside Castle Town (west), Kakariko and Ordon "
+                    "at GPU 384 MHz, and in each one measures Balanced, Performance and Balanced without the far "
+                    "actor animation saving. About 10 to 12 minutes."
+                    "<br/><br/>Controls are locked; <b>press Start</b> to cancel. Nothing is written to your save, "
+                    "your settings come back afterwards and you are returned to where you were."
+                    "<br/><br/>Report: <b>" + dusk::benchmark::report_directory() + "</b>"});
+                const auto& last = dusk::benchmark::last_summary();
+                if (!last.empty()) {
+                    pane.add_rml("<br/><br/><b>Last result</b><br/>" + dusk::ui::escape(last));
+                }
+            };
+            leftPane.register_control(
+                leftPane.add_group_button({
+                             .text = "Run Performance Tour",
+                             .isDisabled =
+                                 [] {
+                                     std::string why;
+                                     return !dusk::benchmark::can_start_tour(why);
+                                 },
+                         })
+                    .on_pressed([] {
+                        std::string error;
+                        if (dusk::benchmark::start_tour(error)) {
+                            mDoAud_seStartMenu(kSoundPlay);
+                        } else {
+                            mDoAud_seStartMenu(kSoundWarning);
+                            push_toast({.title = "Performance tour not started",
+                                .content = Rml::String{error},
+                                .duration = std::chrono::seconds(4)});
+                        }
+                    }),
+                rightPane, describeHeavyTour);
+        }
         if (dusk::dev_mode()) {
         leftPane.add_section("Diagnostics (Aleks, developer mode)");
         // The right pane is normally filled when the row is focused, so after

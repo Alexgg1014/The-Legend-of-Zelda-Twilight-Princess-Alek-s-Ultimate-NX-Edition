@@ -2774,7 +2774,7 @@ static void e_wb_kiba_end(e_wb_class* i_this) {
     cLib_addCalc2(&actor->speedF, 40.0f, 1.0f, 5.0f);
 }
 
-static void damage_check(e_wb_class* i_this) {
+static DUSK_NOINLINE void damage_check(e_wb_class* i_this) {  // aleks2 (1.2.1): Dawnlight 5.4.2 hooks it
     fopAc_ac_c* actor = (fopAc_ac_c*)i_this;
     fopAc_ac_c* pla = dComIfGp_getPlayer(0);
 

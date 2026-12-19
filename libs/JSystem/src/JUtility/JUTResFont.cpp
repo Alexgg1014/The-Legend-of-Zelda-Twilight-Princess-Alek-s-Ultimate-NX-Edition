@@ -343,11 +343,11 @@ f32 JUTResFont::drawChar_scale(f32 pos_x, f32 pos_y, f32 scale_x, f32 scale_y, i
 }
 
 #if TARGET_PC
-void JUTResFont::pushDrawState() {
+DUSK_NOINLINE void JUTResFont::pushDrawState() {
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
 }
 
-void JUTResFont::popDrawState() {
+DUSK_NOINLINE void JUTResFont::popDrawState() {
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
 }
 #endif
@@ -377,7 +377,7 @@ void JUTResFont::getWidthEntry(int code, JUTFont::TWidth* i_width) const {
     }
 }
 
-s32 JUTResFont::getCellWidth() const {
+DUSK_NOINLINE s32 JUTResFont::getCellWidth() const {
     if (mpGlyphBlocks) {
         if (mpGlyphBlocks[0]) {
             return mpGlyphBlocks[0]->cellWidth;

@@ -219,8 +219,20 @@ inline fopAc_ac_c* fopAcM_Search(fopAcIt_JudgeFunc i_judgeFunc, void* i_process)
     return (fopAc_ac_c*)fopAcIt_Judge(i_judgeFunc, i_process);
 }
 
+#if TARGET_PC
+// aleks2 (renut-lab): the same answer as the walk over every actor below, from an index checked on each use
+// (f_op_actor_mng.cpp). Peces, enemigos y NPC buscan por ID varias veces por frame; con 150 actores la lista
+// entera se recorría cada vez.
+fopAc_ac_c* fopAcM_SearchByIDIndexed(fpc_ProcID id);
+void fopAcM_IndexForget(fopAc_ac_c* actor);
+#endif
+
 inline fopAc_ac_c* fopAcM_SearchByID(fpc_ProcID id) {
+#if TARGET_PC
+    return fopAcM_SearchByIDIndexed(id);
+#else
     return (fopAc_ac_c*)fopAcIt_Judge(fpcSch_JudgeByID, &id);
+#endif
 }
 
 inline fpc_ProcID fopAcM_GetLinkId(const fopAc_ac_c* i_actor) {

@@ -21,6 +21,8 @@
 
 #if TARGET_PC
 #include "dusk/interp/samples.h"
+#include "dusk/anim_lod.hpp"
+#include "dusk/actor_cost.hpp"
 #endif
 
 #if DEBUG
@@ -219,6 +221,8 @@ DUSK_GAME_DATA u32 fopAc_ac_c::stopStatus;
 static int fopAc_Draw(void* i_this) {
     fopAc_ac_c* actor = (fopAc_ac_c*)i_this;
     int ret = 1;
+    const dusk::actor_cost::Scope costScope{fopAcM_GetName(actor), true};  // renut-lab: per kind, heartbeat
+    IF_DUSK(const dusk::anim_lod::ActorScope aleks2Lod{actor});  // renut.8: skeleton LOD (anim_lod.hpp)
 
     #if DEBUG
     fapGm_HIO_c::startCpuTimer();
@@ -289,6 +293,8 @@ static int fopAc_Draw(void* i_this) {
 static int fopAc_Execute(void* i_this) {
     fopAc_ac_c* actor = (fopAc_ac_c*)i_this;
     int ret = 1;
+    const dusk::actor_cost::Scope costScope{fopAcM_GetName(actor), false};  // renut-lab: per kind, heartbeat
+    IF_DUSK(const dusk::anim_lod::ActorScope aleks2Lod{actor});  // renut.8: skeleton LOD (anim_lod.hpp)
 
     #if DEBUG
     fapGm_HIO_c::startCpuTimer();
@@ -419,6 +425,7 @@ static int fopAc_Delete(void* i_this) {
     if (ret == TRUE) {
         IF_DUSK(dusk::interp::erase_owned_samples(actor));
         fopAcTg_ActorQTo(&actor->actor_tag);
+        IF_DUSK(fopAcM_IndexForget(actor));  // renut-lab: the ID index (f_op_actor_mng.cpp)
         fopDwTg_DrawQTo(&actor->draw_tag);
         fopAcM_DeleteHeap((fopAc_ac_c*) i_this);
 

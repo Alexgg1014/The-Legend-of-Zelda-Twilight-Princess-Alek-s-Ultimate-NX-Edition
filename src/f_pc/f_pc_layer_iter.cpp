@@ -7,6 +7,7 @@
 #include "SSystem/SComponent/c_tag_iter.h"
 #include "SSystem/SComponent/c_tree_iter.h"
 #include "f_pc/f_pc_layer.h"
+#include "dusk/actor_cost.hpp"
 
 int fpcLyIt_OnlyHere(layer_class* i_layer, fpcLyIt_OnlyHereFunc i_func, void* i_data) {
     layer_iter iter;
@@ -51,6 +52,7 @@ void* fpcLyIt_Judge(layer_class* i_layer, fpcLyIt_JudgeFunc i_func, void* i_data
 }
 
 void* fpcLyIt_AllJudge(fpcLyIt_JudgeFunc i_func, void* i_data) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Search});  // renut-lab: actor cost breakdown
     void* ret;
 
     layer_iter iter;

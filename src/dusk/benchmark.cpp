@@ -469,7 +469,8 @@ void describe_settings(JsonWriter& j) {
     j.boolean("gpu_boost", s.game.gpuBoostLevel.getValue() != GpuBoostLevel::Off);
     j.str("gpu_boost_level", s.game.gpuBoostLevel.getValue() == GpuBoostLevel::Mhz384   ? "384"
                              : s.game.gpuBoostLevel.getValue() == GpuBoostLevel::Mhz460 ? "460.8"
-                                                                                       : "off");
+                                                                                       : s.game.gpuBoostLevel.getValue() == GpuBoostLevel::Mhz460Ram1600 ? "460.8+ram1600"
+        : "off");
     j.boolean("gpu_boost_active", gpu_boost::active());
     {
         unsigned cpu = 0, gpu = 0, emc = 0;
@@ -1457,7 +1458,8 @@ void finish_prep_report() {
 // changes no setting and never resets the interpolation governor between zones: the
 // point is to see whether a stall in the heavy zone recovers in the lighter ones.
 
-const perf_tour::Timing kTourTiming{};
+// renut.8: 6 s of warm-up and 20 s measured -- the heavy tour measures each of its five places three times.
+const perf_tour::Timing kTourTiming{.warmupSeconds = 6.0, .measureSeconds = 20.0};
 
 perf_tour::ZoneResult& tour_zone() {
     return g_run.tourReport.zones[g_run.tourIndex];
@@ -2186,6 +2188,7 @@ bool start_tour(std::string& error) {
     // V1-rc9: perf-lab.ini tour_matrix: the heavy zones once per value, switched at run time (perf_tour.hpp).
     // v1.1-perf-lab: tour_zones = extended, before the plan (it is built over these zones).
     perf_tour::set_extended(frame_telemetry::lab().tourExtended);
+    perf_tour::set_heavy(frame_telemetry::lab().tourHeavy);  // renut.8
     pin_tour_scene();  // 720p60 step 12
     power_probe::start();  // 720p60 step 14
     perf_tour::set_plan({}, "");
@@ -2208,6 +2211,11 @@ bool start_tour(std::string& error) {
         if (!axes.empty()) {
             r.tourLabSaved = frame_telemetry::lab();
             r.tourLabSet = true;
+            // renut.8: the whole tour at one GPU level (tour_gpu, 384 by default); restore_lab puts gpu_level back.
+            if (const int level = frame_telemetry::lab().tourGpuLevel; level > 0) {
+                std::string why;
+                frame_telemetry::set_lab_value("gpu_level", level == 1 ? "384" : "460", why);
+            }
             perf_tour::set_plan(
                 perf_tour::build_plan(perf_tour::base_zones(), axes, frame_telemetry::lab().tourMatrixAll), spec);
             Log.info("performance tour: matrix '{}' read as {}, {} measurements", spec,

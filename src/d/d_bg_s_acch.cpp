@@ -14,6 +14,7 @@
 #if DEBUG
 #include "d/d_debug_viewer.h"
 #endif
+#include "dusk/actor_cost.hpp"
 
 dBgS_AcchCir::dBgS_AcchCir() {
     m_flags = 0;
@@ -308,6 +309,7 @@ void dBgS_Acch::LineCheck(dBgS& bgs) {
 }
 
 void dBgS_Acch::CrrPos(dBgS& bgs) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Bg});  // renut-lab: actor cost breakdown
     bool bvar9;
     if (!(m_flags & 1)) {
         JUT_ASSERT(792, pm_pos != NULL);

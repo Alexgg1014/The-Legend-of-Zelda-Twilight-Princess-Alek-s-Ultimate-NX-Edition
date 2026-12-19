@@ -6147,7 +6147,7 @@ dFile_select3D_c::~dFile_select3D_c() {
     freeHeap();
 }
 
-void dFile_select3D_c::_create(u8 i_mirrorIdx, u8 i_maskIdx) {
+DUSK_NOINLINE void dFile_select3D_c::_create(u8 i_mirrorIdx, u8 i_maskIdx) {
     JKRHeap* ppHeap;
 
 #if TARGET_PC

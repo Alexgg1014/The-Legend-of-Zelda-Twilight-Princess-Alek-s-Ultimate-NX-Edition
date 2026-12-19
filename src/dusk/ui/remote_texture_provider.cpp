@@ -1,6 +1,8 @@
 #include <cstring>
 #include "remote_texture_provider.hpp"
 
+#include "dusk/guide/image.hpp"
+
 #include <fmt/format.h>
 
 namespace dusk::ui {
@@ -168,18 +170,30 @@ ri::FetchOutcome finish_fetch(const std::string& source, uint32_t maxDimension,
     const auto decodeStart = Clock::now();
     const auto* data = reinterpret_cast<const uint8_t*>(result.response.body.data());
     // V1-rc5: an error page or a cut body is told apart from a PNG libpng cannot read.
+    // renut-lab: JPEG too (GameBanana's screenshots, the HD pack's card), through the guide's stb_image.
     static constexpr uint8_t kPngSignature[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    if (result.response.body.size() < sizeof kPngSignature ||
-        std::memcmp(data, kPngSignature, sizeof kPngSignature) != 0)
-    {
+    const size_t size = result.response.body.size();
+    const bool png = size >= sizeof kPngSignature && std::memcmp(data, kPngSignature, sizeof kPngSignature) == 0;
+    const bool jpeg = size >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF;
+    if (!png && !jpeg) {
         outcome.kind = ri::FetchOutcome::Kind::DecodeError;
-        outcome.message = fmt::format("not a PNG ({} bytes)", result.response.body.size());
+        outcome.message = fmt::format("not a PNG or JPEG ({} bytes)", size);
         return outcome;
     }
-    auto decoded = decode_png(std::span{data, result.response.body.size()}, source);
+    std::optional<DecodedImage> decoded;
+    if (png) {
+        decoded = decode_png(std::span{data, size}, source);
+    } else {
+        guide::RgbaImage rgba;
+        if (guide::decode_png_to_rgba(result.response.body, rgba) && rgba.width > 0 && rgba.height > 0) {
+            decoded = DecodedImage{.pixels = std::move(rgba.pixels),
+                .width = static_cast<uint32_t>(rgba.width),
+                .height = static_cast<uint32_t>(rgba.height)};
+        }
+    }
     if (!decoded) {
         outcome.kind = ri::FetchOutcome::Kind::DecodeError;
-        outcome.message = fmt::format("PNG decode failed ({} bytes)", result.response.body.size());
+        outcome.message = fmt::format("{} decode failed ({} bytes)", png ? "PNG" : "JPEG", size);
         outcome.decodeMs = ms_since(decodeStart);
         return outcome;
     }
@@ -204,7 +218,7 @@ borealis::Task<ri::FetchOutcome> start_request(const ri::Start& start) {
                                          {
                                              {.name = "User-Agent",
                                                  .value = borealis::user_agent(dusk::AppInfo)},
-                                             {.name = "Accept", .value = "image/png"},
+                                             {.name = "Accept", .value = "image/png, image/jpeg"},
                                          },
                                      .connectTimeout = 10s,
                                      .idleTimeout = 10s,

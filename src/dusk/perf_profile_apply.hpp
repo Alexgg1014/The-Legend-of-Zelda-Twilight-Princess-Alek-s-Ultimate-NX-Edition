@@ -20,6 +20,11 @@ int detectCurrent();
 // as a normal persistent selection. The caller saves the configuration.
 void applyPersistent(int profile);
 
+// renut-lab: Twilit Essentials' options that cost the Switch's game thread most (visible equipment, wind, grass,
+// HP bars, damage numbers, save preview -- renut.8), off through its own config vars; they exist only while the mod is active. Returns how
+// many were on; -1 when Twilit is not active. Performance applies it on its own.
+int applyTwilitSwitchPreset();
+
 // --- Run Profile Matrix: the same knobs, but only as ConfigVar Override layer ----------
 // An override is never written to config.json (ConfigVar::getValueForSave ignores it) and
 // does not survive the process. It is refused unless every knob it would have to change is

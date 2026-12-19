@@ -192,8 +192,15 @@ LabOptions parse_lab_options(std::string_view text) {
             o.modLibCache = b;  // V1-rc19
         } else if (key == "tour_matrix" && !v.empty()) {
             o.tourMatrix = std::string(v);
-        } else if (key == "tour_zones" && (v == "standard" || v == "extended")) {
+        } else if (key == "tour_zones" && (v == "standard" || v == "extended" || v == "heavy")) {
             o.tourExtended = v == "extended";  // v1.1-perf-lab
+            o.tourHeavy = v == "heavy";        // renut.8
+        } else if (key == "tour_gpu" && (v == "keep" || v == "384" || v == "460")) {
+            o.tourGpuLevel = v == "384" ? 1 : v == "460" ? 2 : -1;  // renut.8
+        } else if (key == "anim_lod" && parse_bool(v, b)) {
+            o.animLod = b;  // renut.8
+        } else if (key == "preset" && (v == "balanced" || v == "performance" || v == "quality")) {
+            o.preset = v == "quality" ? 0 : v == "balanced" ? 1 : 2;  // renut.8: dusk::profile's numbering
         } else if (key == "mallinfo_guard" && (v == "always" || v == "warmup")) {
             o.mallinfoGuardWarmupOnly = v == "warmup";  // v1.1-perf-lab
         } else if (key == "gpu_level" && (v == "off" || v == "0" || v == "384" || v == "460")) {
@@ -266,6 +273,18 @@ LabOptions parse_lab_options(std::string_view text) {
                 }
             }
             o.logicCoreMask = mask;
+        } else if (key == "fifo_core" && !v.empty() && v.find_first_not_of("123, ") == std::string::npos) {
+            unsigned mask = 0;  // renut-lab
+            for (const char c : v) {
+                if (c >= '1' && c <= '3') {
+                    mask |= 1u << (c - '0');
+                }
+            }
+            o.fifoCoreMask = mask;
+        } else if (key == "limiter_sleep" && (v == "kernel" || v == "sdl")) {
+            o.limiterKernelSleep = v == "kernel";  // renut-lab
+        } else if (key == "home_close" && (v == "clean" || v == "system")) {
+            o.homeCloseClean = v == "clean";  // renut-lab
         } else if (key == "texrep_budget_mb" && parse_uint(v, n) && n >= 64 && n <= 2048) {
             o.texrepBudgetMb = static_cast<unsigned>(n);
         } else if (key == "swap_interval" && (v == "0" || v == "1" || v == "2" || v == "3" || v == "adaptive")) {
@@ -342,18 +361,18 @@ std::string describe(const LabOptions& o) {
     char buf[2048];
     std::snprintf(buf, sizeof buf,
         "gpu_timing=%s rt_pool=%u drs_steps=%s drs_target_fps=%d drs_log=%d drs_stress_transitions=%u "
-        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s gpu_groups=%d mist_scale=%u tour_matrix_zones=%s end_frame_slack=%s frame_limiter=%s tour_daytime=%s tour_weather=%s grass_block=%d",
+        "drs_stress_interval_ms=%u drs_stress_pattern=%s fifo_fast=%s logic_core_mask=0x%x swap_interval=%u hud_fast=%d minimap_pan=%d texrep_budget_mb=%u warmup_fade_boost=%d arg_shield=%d hook_fast=%d vsync_relaxed=%d tour_matrix='%s' hud_cull_alpha0=%d exit_mode=%s interp_floor_fps=%u dbg=0x%x dbg_no_real_shadow=%d mod_lib_cache=%d tour_zones=%s mallinfo_guard=%s audio_core=%u gpu_level=%d profile_fifo=%d malloc_direct=%d rwlock_quiet=%d fifo_quiet=%d audio_play_wait=%d interp_predict=%s end_frame_mode=%s gpu_groups=%d mist_scale=%u tour_matrix_zones=%s end_frame_slack=%s frame_limiter=%s tour_daytime=%s tour_weather=%s grass_block=%d tour_gpu=%d anim_lod=%d",
         o.gpuTiming == GpuTiming::Always ? "always" : o.gpuTiming == GpuTiming::Off ? "off" : "auto", o.rtPool,
         steps.c_str(), o.drsTargetFps, o.drsVerbose ? 1 : 0, o.stressTransitions, o.stressIntervalMs,
         o.stressLadder ? "ladder" : "steps", fifo_fast_name(o.fifoFast).c_str(), o.logicCoreMask, o.swapInterval, o.hudFast ? 1 : 0, o.minimapPan ? 1 : 0, o.texrepBudgetMb,
         o.warmupFadeBoost ? 1 : 0, o.argShield ? 1 : 0, o.hookVerify ? 2 : o.hookFast ? 1 : 0, o.vsyncRelaxed ? 1 : 0, o.tourMatrix.c_str(), o.hudCullAlpha0 ? 1 : 0,
         o.exitMode == 1 ? "loader" : o.exitMode == 2 ? "process" : "auto", o.interpFloorFps, o.debugFlags,
-        o.dbgNoRealShadow ? 1 : 0, o.modLibCache ? 1 : 0, o.tourExtended ? "extended" : "standard",
+        o.dbgNoRealShadow ? 1 : 0, o.modLibCache ? 1 : 0, o.tourHeavy ? "heavy" : o.tourExtended ? "extended" : "standard",
         o.mallinfoGuardWarmupOnly ? "warmup" : "always", o.audioCore, o.gpuLevel, o.profileFifo ? 1 : 0, o.mallocDirect ? 1 : 0,
         o.rwlockQuiet ? 1 : 0, o.fifoQuiet ? 1 : 0, o.audioPlayWait ? 1 : 0, o.interpPredictP90 ? "p90" : "ema", o.endFrameMode == 2 ? "async" : o.endFrameMode == 1 ? "double" : "sync",
         o.gpuGroups ? 1 : 0, o.mistScale, o.tourMatrixAll ? "all" : "heavy",
         o.endFrameSlack == 3 ? "interp" : o.endFrameSlack == 2 ? "2" : "1", o.frameLimiterGrid ? "grid" : "relative",
-        o.tourDaytimeHour < 0 ? "keep" : std::to_string(o.tourDaytimeHour).c_str(), o.tourWeatherClear ? "clear" : "keep", o.grassBlock ? 1 : 0);
+        o.tourDaytimeHour < 0 ? "keep" : std::to_string(o.tourDaytimeHour).c_str(), o.tourWeatherClear ? "clear" : "keep", o.grassBlock ? 1 : 0, o.tourGpuLevel, o.animLod ? 1 : 0);
     return buf;
 }
 

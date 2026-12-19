@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -26,12 +27,27 @@
 #include <utility>
 #include <vector>
 
+#include "dusk/mods/svc/gfx_sync_stats.hpp"
+
 namespace dusk::mods {
 namespace {
 
 // Oops! We forgot the FIFO thread exists. The design of this service isn't thread safe.
 // Encounter said he'd fix it, this is the temporary workaround.
-#define OH_FUCK_SYNC AuroraGXSync();
+// aleks2 (renut.9): each sync is counted and timed per kind of call (gfx_sync_stats.hpp): the renut.8.1 tour saw 33
+// explicit FIFO drains per frame costing the game thread 3.5-4.6 ms, the same in every place and preset.
+std::atomic<uint64_t> s_syncCalls[kGfxSyncKinds];
+std::atomic<uint64_t> s_syncWaitTicks[kGfxSyncKinds];
+std::atomic<uint64_t> s_streamBytes[4];  // verts, indices, uniform, storage pushed by mods
+
+void timed_sync(GfxSyncKind kind) {
+    const auto start = std::chrono::steady_clock::now();
+    AuroraGXSync();
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+    s_syncCalls[static_cast<size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
+    s_syncWaitTicks[static_cast<size_t>(kind)].fetch_add(static_cast<uint64_t>(ns), std::memory_order_relaxed);
+}
+#define OH_FUCK_SYNC_AT(kind) timed_sync(GfxSyncKind::kind);
 
 constexpr borealis::Log Log{"dusk::mods::gfx"};
 
@@ -652,6 +668,7 @@ ModResult gfx_push_stream(
         range = aurora::gfx::push_storage(bytes, size);
         break;
     }
+    s_streamBytes[static_cast<size_t>(buffer)].fetch_add(size, std::memory_order_relaxed);  // renut.9 probe
     if (range.size == 0) {
         return MOD_UNAVAILABLE;
     }
@@ -997,7 +1014,7 @@ void gfx_run_stage(
         .game_viewport = gameViewport,
     };
 
-    AuroraGXSync();
+    timed_sync(GfxSyncKind::StageBefore);
     for (const auto& entry : entries) {
         {
             std::lock_guard lock{s_mutex};
@@ -1021,7 +1038,7 @@ void gfx_run_stage(
             fail_mod(*entry.owner, MOD_ERROR, "unknown exception in gfx stage callback");
         }
 
-        AuroraGXSync();
+        timed_sync(GfxSyncKind::StageAfter);
         if (aurora::gfx::is_offscreen() != wasOffscreen) {
             aurora::gfx::ResolvedTargets discarded;
             aurora::gfx::resolve_pass(
@@ -1134,7 +1151,7 @@ ModResult gfx_get_device_info(ModContext* context, GfxDeviceInfo* outInfo) {
 }
 
 ModResult gfx_get_scene_target_layout(ModContext* context, GfxRenderTargetLayout* outLayout) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(SceneLayout)
 
     if (outLayout == nullptr || outLayout->struct_size < sizeof(GfxRenderTargetLayout) ||
         mod_from_context(context) == nullptr)
@@ -1230,7 +1247,7 @@ ModResult gfx_register_window_present_target_impl(ModContext* context, WindowHan
 
 ModResult gfx_resize_present_target_impl(
     ModContext* context, GfxPresentTargetHandle handle, uint32_t width, uint32_t height) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(ResizePresent)
 
     auto* mod = mod_from_context(context);
     if (mod == nullptr || handle == 0 || width == 0 || height == 0) {
@@ -1249,7 +1266,7 @@ ModResult gfx_unregister_present_target_impl(ModContext* context, GfxPresentTarg
 
 ModResult gfx_push_present_impl(
     ModContext* context, GfxPresentTargetHandle handle, const void* payload, size_t payloadSize) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Present)
 
     auto* mod = mod_from_context(context);
     if (mod == nullptr || handle == 0 || payloadSize > GFX_INLINE_DRAW_PAYLOAD_SIZE ||
@@ -1291,7 +1308,7 @@ ModResult gfx_unregister_draw_type_impl(ModContext* context, GfxDrawTypeHandle h
 
 ModResult gfx_push_draw_impl(
     ModContext* context, GfxDrawTypeHandle handle, const void* payload, size_t payloadSize) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Draw)
 
     auto* mod = mod_from_context(context);
     if (mod == nullptr || handle == 0 || payloadSize > GFX_INLINE_DRAW_PAYLOAD_SIZE ||
@@ -1316,28 +1333,28 @@ ModResult gfx_push_stream_impl(ModContext* context, GfxStreamBuffer buffer, cons
 
 ModResult gfx_push_verts_impl(
     ModContext* context, const void* data, size_t size, size_t alignment, GfxRange* outRange) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Verts)
 
     return gfx_push_stream_impl(context, GfxStreamBuffer::Verts, data, size, alignment, outRange);
 }
 
 ModResult gfx_push_indices_impl(
     ModContext* context, const void* data, size_t size, size_t alignment, GfxRange* outRange) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Indices)
 
     return gfx_push_stream_impl(context, GfxStreamBuffer::Indices, data, size, alignment, outRange);
 }
 
 ModResult gfx_push_uniform_impl(
     ModContext* context, const void* data, size_t size, GfxRange* outRange) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Uniform)
 
     return gfx_push_stream_impl(context, GfxStreamBuffer::Uniform, data, size, 0, outRange);
 }
 
 ModResult gfx_push_storage_impl(
     ModContext* context, const void* data, size_t size, GfxRange* outRange) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Storage)
 
     return gfx_push_stream_impl(context, GfxStreamBuffer::Storage, data, size, 0, outRange);
 }
@@ -1379,7 +1396,7 @@ ModResult gfx_unregister_stage_hook_impl(ModContext* context, GfxStageHookHandle
 
 ModResult gfx_resolve_pass_impl(
     ModContext* context, const GfxResolveDesc* desc, GfxResolvedTargets* outTargets) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Resolve)
 
     constexpr size_t v0DescSize = offsetof(GfxResolveDesc, normal);
     constexpr size_t v3DescSize = sizeof(GfxResolveDesc);
@@ -1421,7 +1438,7 @@ ModResult gfx_resolve_pass_impl(
 }
 
 ModResult gfx_create_pass_impl(ModContext* context, uint32_t width, uint32_t height) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(CreatePass)
 
     auto* mod = mod_from_context(context);
     if (mod == nullptr || width == 0 || height == 0) {
@@ -1461,7 +1478,7 @@ ModResult gfx_unregister_compute_type_impl(ModContext* context, GfxComputeTypeHa
 
 ModResult gfx_push_compute_impl(
     ModContext* context, GfxComputeTypeHandle handle, const void* payload, size_t payloadSize) {
-    OH_FUCK_SYNC
+    OH_FUCK_SYNC_AT(Compute)
 
     auto* mod = mod_from_context(context);
     if (mod == nullptr || handle == 0 || payloadSize > GFX_INLINE_DRAW_PAYLOAD_SIZE ||
@@ -1511,3 +1528,27 @@ constinit const ServiceModule g_gfxModule{
 };
 
 }  // namespace dusk::mods::svc
+
+namespace dusk::mods {
+
+std::string take_gfx_sync_report() {
+    static constexpr const char* kNames[kGfxSyncKinds] = {"scene_layout", "resize_present", "present", "draw",
+        "verts", "indices", "uniform", "storage", "resolve", "create_pass", "compute", "stage_before", "stage_after"};
+    uint64_t calls = 0, ns = 0;
+    std::string parts;
+    for (size_t i = 0; i < kGfxSyncKinds; ++i) {
+        const uint64_t c = s_syncCalls[i].exchange(0, std::memory_order_relaxed);
+        const uint64_t t = s_syncWaitTicks[i].exchange(0, std::memory_order_relaxed);
+        if (c == 0) continue;
+        calls += c;
+        ns += t;
+        parts += fmt::format("{}{} {} ({:.1f} ms)", parts.empty() ? "" : ", ", kNames[i], c, t / 1e6);
+    }
+    if (calls == 0) return {};
+    const uint64_t v = s_streamBytes[0].exchange(0), ix = s_streamBytes[1].exchange(0), u = s_streamBytes[2].exchange(0),
+                   st = s_streamBytes[3].exchange(0);
+    return fmt::format("{} syncs, {:.1f} ms waited: {}; bytes pushed: verts {} KiB, indices {} KiB, uniform {} KiB, "
+                       "storage {} KiB", calls, ns / 1e6, parts, v >> 10, ix >> 10, u >> 10, st >> 10);
+}
+
+}  // namespace dusk::mods

@@ -535,12 +535,13 @@ if (DUSK_PLATFORM_SWITCH)
     # aleks2 (companion): libnx touchscreen -> companion, and the legacy line
     # logger. They live here rather than in dusk_switch_runtime because they
     # need the aurora/webgpu and borealis headers the game TUs already have.
-    target_sources(dusk_internal PRIVATE src/dusk/dev_mode.cpp src/dusk/switch_touch.cpp src/dusk/switch_jit.cpp src/dusk/switch_log.cpp src/dusk/dynres.cpp src/dusk/session_log.cpp src/dusk/switch_net.cpp src/dusk/switch_mod_libc.cpp src/dusk/switch_mod_libstdcxx.cpp
+    target_sources(dusk_internal PRIVATE src/dusk/dev_mode.cpp src/dusk/four_cores.cpp src/dusk/switch_touch.cpp src/dusk/switch_jit.cpp src/dusk/switch_log.cpp src/dusk/dynres.cpp src/dusk/session_log.cpp src/dusk/switch_net.cpp src/dusk/switch_mod_libc.cpp src/dusk/switch_mod_libstdcxx.cpp
             src/dusk/benchmark.cpp src/dusk/benchmark_report.cpp
             src/dusk/shader_prep.cpp src/dusk/fifo_report.cpp src/dusk/frame_kind_waits.cpp src/dusk/gpu_groups_report.cpp src/dusk/perf_tour.cpp src/dusk/director.cpp src/dusk/sampler.cpp src/dusk/texrep_report.cpp src/dusk/hd_rumble.cpp src/dusk/gpu_boost.cpp src/dusk/power_probe.cpp src/dusk/suspend_clock.cpp src/dusk/pgo_dump.cpp
             src/dusk/shader_warmup.cpp src/dusk/shader_warmup_runtime.cpp
             src/dusk/perf_core.cpp src/dusk/perf_report.cpp src/dusk/frame_telemetry.cpp src/dusk/drs_stress.cpp
             src/dusk/self_update.cpp src/dusk/self_update_core.cpp
+            src/dusk/hd_pack/hd_pack.cpp src/dusk/hd_pack/hd_pack_core.cpp
             src/dusk/deko3d_policy.cpp)
     # aleks2 (deko3d rc12): the default-backend switch reaches this one file (cmake/SwitchOptions.cmake)
     if (ALEKS2_DEKO3D AND ALEKS2_DEKO3D_DEFAULT)
@@ -1059,4 +1060,45 @@ if (DUSK_PLATFORM_SWITCH AND NOT ALEKS2_PGO STREQUAL "OFF")
         target_link_options(dusklight PRIVATE -fprofile-generate)
     endif ()
     message(STATUS "aleks2: PGO ${ALEKS2_PGO} on ${_aleks2_pgo_count} targets")
+endif ()
+
+# aleks2 (renut.9): link-time optimisation for Aurora (see below why not the game code), the idea of Chansey's
+# ultimate base notes (Katamari: main thread 9.8 -> 5.2 ms with PGO+LTO; our own build code). The objects carry GIMPLE
+# only (-fno-fat-lto-objects; devkitPro's toolchain archives with gcc-ar), and the link compiles them again, so the
+# link line repeats what code generation and the hooks depend on: -O3 and the Switch flags, -g1 for the symbol
+# manifest (symgen reads the linked image's DWARF), -fno-ipa-ra (rc21) and -fno-inline-functions-called-once
+# (1.0.0). Per-file options such as the actors' -fno-inline-small-functions travel with each function in the IR.
+# Cross-file inlining is new with LTO: the hook-inline gate checks every catalog target in the linked image as before.
+# renut.9.1: do NOT turn this on for a build that loads mods. On the console, renut.9 (LTO on Aurora) dropped 1451
+# exported symbols the game never calls itself (GXCreateFrameBuffer, GXDrawDone, C_MTXLookAt...): the LTO plugin
+# ignores --dynamic-list, so Twilit Essentials failed with unresolved imports. Kept only for experiments.
+option(ALEKS2_LTO "Link-time optimisation of Aurora's libraries (Switch)" OFF)
+set(ALEKS2_LTO_JOBS "8" CACHE STRING "Parallel LTO link partitions")
+if (DUSK_PLATFORM_SWITCH AND ALEKS2_LTO)
+    # renut.9 result: on the game code, LTO internalised what only mods call (daNpc_grO_c::CreateHeap, 313 catalog
+    # hook targets gone or renamed) and inlined across files, so a mod's future hook could miss a call site. Mods hook
+    # the game, not the renderer: only Aurora's own libraries (the FIFO worker, recording, deko3d) are LTO'd; its
+    # exported API stays what the game objects and the dynamic list reference.
+    set(_aleks2_lto_targets)
+    get_property(_aleks2_lto_aurora DIRECTORY extern/aurora PROPERTY BUILDSYSTEM_TARGETS)
+    foreach (_t IN LISTS _aleks2_lto_aurora)
+        if (_t MATCHES "^aurora_")
+            list(APPEND _aleks2_lto_targets ${_t})
+        endif ()
+    endforeach ()
+    set(_aleks2_lto_count 0)
+    foreach (_t IN LISTS _aleks2_lto_targets)
+        if (NOT TARGET ${_t})
+            continue ()
+        endif ()
+        get_target_property(_type ${_t} TYPE)
+        if (NOT _type MATCHES "^(STATIC_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+            continue ()
+        endif ()
+        target_compile_options(${_t} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-flto=${ALEKS2_LTO_JOBS};-fno-fat-lto-objects>")
+        math(EXPR _aleks2_lto_count "${_aleks2_lto_count} + 1")
+    endforeach ()
+    target_link_options(dusklight PRIVATE -flto=${ALEKS2_LTO_JOBS} ${DUSK_SWITCH_OPT_FLAGS} -g1 -fno-ipa-ra
+        -fno-inline-functions-called-once -fuse-linker-plugin)
+    message(STATUS "aleks2: LTO on ${_aleks2_lto_count} targets, ${ALEKS2_LTO_JOBS} link partitions")
 endif ()

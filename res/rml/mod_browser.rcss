@@ -858,3 +858,53 @@ catalog-screenshot-actions {
         height: 160dp;
     }
 }
+
+/* renut-lab: Storm's Dusklight HD pack, pinned above the catalog's grid */
+catalog-pinned {
+    display: block;
+    padding: var(--space-2xs) var(--space-2xs) 0 var(--space-2xs);
+}
+
+.catalog-card.catalog-card-pinned {
+    flex-flow: row;
+    width: 100%;
+    height: 150dp;
+    min-width: 0;
+    border-width: 2dp;
+    border-color: var(--color-accent);
+}
+
+.catalog-card-pinned catalog-card-art {
+    flex: 0 0 240dp;
+    min-height: 0;
+}
+
+.catalog-card-pinned catalog-card-body {
+    flex: 1 1 auto;
+    padding: var(--space-sm) var(--space-md);
+}
+
+.catalog-card-pinned catalog-card-body > small {
+    color: var(--color-accent);
+    opacity: 1;
+}
+
+hd-progress {
+    display: none;
+    height: 8dp;
+    margin: 6dp 0;
+    border-radius: 4dp;
+    background-color: #ffffff22;
+}
+
+hd-progress.active {
+    display: block;
+}
+
+hd-progress-fill {
+    display: block;
+    height: 8dp;
+    width: 0%;
+    border-radius: 4dp;
+    background-color: var(--color-accent);
+}

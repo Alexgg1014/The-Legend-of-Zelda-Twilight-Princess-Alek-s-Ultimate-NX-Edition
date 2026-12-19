@@ -19,6 +19,7 @@
 #if TARGET_PC
 #include "dusk/settings.h"
 #include "helpers/offset_ptr.h"
+#include "dusk/actor_cost.hpp"
 #endif
 
 #if DEBUG
@@ -278,6 +279,7 @@ void cBgS::Dt() {
 }
 
 bool cBgS::LineCross(cBgS_LinChk* plinchk) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Bg});  // renut-lab: actor cost breakdown
     plinchk->ClearPi();
     plinchk->ClrHit();
     plinchk->PreCalc();
@@ -297,6 +299,7 @@ bool cBgS::LineCross(cBgS_LinChk* plinchk) {
 }
 
 f32 cBgS::GroundCross(cBgS_GndChk* pgndchk) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Bg});  // renut-lab: actor cost breakdown
     pgndchk->SetNowY(-G_CM3D_F_INF);
     pgndchk->ClearPi();
     pgndchk->PreCheck();
@@ -1258,6 +1261,7 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
 }
 
 f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Bg});  // renut-lab: actor cost breakdown
     #if DEBUG
     if (m_hio.ChkRoofOff()) {
         return G_CM3D_F_INF;
@@ -1299,6 +1303,7 @@ f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
 }
 
 bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Bg});  // renut-lab: actor cost breakdown
     #if DEBUG
     if (m_hio.ChkSplOff()) {
         return false;
@@ -1345,6 +1350,7 @@ bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
 }
 
 bool dBgS::SphChk(dBgS_SphChk* psphchk, void* param_1) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Bg});  // renut-lab: actor cost breakdown
     if (psphchk->mCallback == NULL) {
         return false;
     }

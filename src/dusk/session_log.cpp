@@ -1,5 +1,9 @@
+#include "dusk/ui/ui.hpp"
 #include "dusk/session_log.hpp"
 
+#include "dusk/actor_cost.hpp"
+#include "dusk/mods/svc/gfx_sync_stats.hpp"
+#include "dusk/anim_lod.hpp"
 #include "dusk/dualscreen.h"
 
 #include "dusk/game_clock.h"
@@ -175,7 +179,8 @@ void stampSettings(const char* why) {
         }(),
         s.game.gpuBoostLevel.getValue() == GpuBoostLevel::Mhz384   ? "384"
         : s.game.gpuBoostLevel.getValue() == GpuBoostLevel::Mhz460 ? "460.8"
-                                                                   : "off",
+                                                                   : s.game.gpuBoostLevel.getValue() == GpuBoostLevel::Mhz460Ram1600 ? "460.8+ram1600"
+        : "off",
         dusk::gpu_boost::active() ? "(active)" : "",
         cpu, gpu, emc);
 #else
@@ -370,9 +375,35 @@ void tick() {
         }
     }
     texrep_report::tick(s_stage);  // V1-rc12: dev.txt + a texture pack only (2 s samples, 30 s files)
+    // renut-lab: frames with a Dusklight document open (menu, settings, mods) and without, with their wall time, for
+    // the heartbeat: what the menu costs (an RmlUi document showing ends the frame synchronously, aurora.cpp).
+    static clock::time_point s_lastTick{};
+    static uint32_t s_menuFrames = 0, s_playFrames = 0;
+    static double s_menuSeconds = 0.0, s_playSeconds = 0.0;
+    if (s_lastTick != clock::time_point{}) {
+        const double dt = std::chrono::duration<double>(now - s_lastTick).count();
+        if (dt < 0.5) {
+            if (ui::any_document_visible()) {
+                ++s_menuFrames;
+                s_menuSeconds += dt;
+            } else {
+                ++s_playFrames;
+                s_playSeconds += dt;
+            }
+        }
+    }
+    s_lastTick = now;
     if (now < s_nextHeartbeat) {
         return;
     }
+    if (s_menuFrames > 0) {
+        Log.info("[t={:.1f}s] menu open: {} frames at {:.1f} fps (mean {:.2f} ms); without: {} frames at {:.1f} fps",
+            elapsed(), s_menuFrames, s_menuSeconds > 0 ? s_menuFrames / s_menuSeconds : 0.0,
+            s_menuFrames > 0 ? s_menuSeconds * 1000.0 / s_menuFrames : 0.0, s_playFrames,
+            s_playSeconds > 0 ? s_playFrames / s_playSeconds : 0.0);
+    }
+    s_menuFrames = s_playFrames = 0;
+    s_menuSeconds = s_playSeconds = 0.0;
     s_nextHeartbeat = now + kHeartbeat;
     u32 cpu, gpu, emc;
     clocksMHz(cpu, gpu, emc);
@@ -471,6 +502,25 @@ void tick() {
         static_cast<double>(s_mallinfoCost.maxNs) / 1e6, s_mallinfoCost.skipped,
         g_duskMallinfoGuardWarmupOnly ? "warmup" : "always", aurora_shader_warmup_pending());
     s_mallinfoCost = {};
+    // renut-lab: what each kind of actor costs the game thread since the last heartbeat (actor_cost.cpp).
+    {
+        static std::uint64_t s_lastActorFrames = 0;
+        const std::uint64_t frames = frame_telemetry::ticks();
+        const std::string actors = actor_cost::take(frames - s_lastActorFrames);
+        s_lastActorFrames = frames;
+        if (!actors.empty()) {
+            Log.info("[t={:.1f}s] actors: {}", elapsed(), actors);
+        }
+        if (const std::string lod = anim_lod::take(); !lod.empty()) {
+            Log.info("[t={:.1f}s] {}", elapsed(), lod);  // renut.8
+        }
+        if (const std::string window = frame_telemetry::take_window(); !window.empty()) {
+            Log.info("[t={:.1f}s] frames: {}", elapsed(), window);  // renut.8: GPU timing is always on
+        }
+        if (const std::string sync = mods::take_gfx_sync_report(); !sync.empty()) {
+            Log.info("[t={:.1f}s] mod gfx: {}", elapsed(), sync);  // renut.9: the FIFO drains mods' gfx calls cost
+        }
+    }
     // v1.1-perf-lab: the game thread's own CPU time (Horizon thread ticks) against the wall clock since the last
     // heartbeat. Below the wall clock it was waiting or lost its core; with the FIFO's busy time and the render
     // worker's CPU (below) it gives the total CPU a frame costs, which is what moves the frame rate once the cores

@@ -7,6 +7,7 @@
 #include "SSystem/SComponent/c_list_iter.h"
 #include "SSystem/SComponent/c_tag_iter.h"
 #include "f_op/f_op_actor_tag.h"
+#include "dusk/actor_cost.hpp"
 
 int fopAcIt_Executor(fopAcIt_ExecutorFunc i_execFunc, void* i_data) {
     struct {
@@ -20,6 +21,7 @@ int fopAcIt_Executor(fopAcIt_ExecutorFunc i_execFunc, void* i_data) {
 }
 
 void* fopAcIt_Judge(fopAcIt_JudgeFunc i_judgeFunc, void* i_data) {
+    IF_DUSK(dusk::actor_cost::PartScope aleks2Part{dusk::actor_cost::Part::Search});  // renut-lab: actor cost breakdown
     struct {
         fopAcIt_JudgeFunc func;
         void* data;

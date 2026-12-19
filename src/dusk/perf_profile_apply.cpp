@@ -3,6 +3,9 @@
 #include "dusk/dynres.hpp"  // defined on the Switch only; calls below are guarded
 #include "dusk/presentation.hpp"
 #include "dusk/settings.h"
+#include "dusk/config.hpp"
+
+#include <fmt/format.h>
 
 #include <aurora/gfx.h>
 
@@ -85,7 +88,43 @@ void applyPersistent(int profile) {
     presentation::update_frame_rate_preference();
 #ifdef __SWITCH__
     dynres::reset();
+    // renut-lab (console 2026-12-16): Balanced at GPU 384; Performance at GPU 460.8 + memory 1600 (verified by
+    // gpu_boost at run time) and, with Twilit Essentials active, its Switch preset. Quality keeps the player's level.
+    auto& boost = getSettings().game.gpuBoostLevel;
+    if (profile == kBalanced) {
+        boost.setValue(GpuBoostLevel::Mhz384);
+        applyTwilitSwitchPreset();  // renut.7: Alex wants Balanced near 60 with Twilit, on battery-friendly clocks
+    } else if (profile == kPerformance) {
+        boost.setValue(GpuBoostLevel::Mhz460Ram1600);
+        applyTwilitSwitchPreset();
+    }
 #endif
+}
+
+int applyTwilitSwitchPreset() {
+    static constexpr const char* kOff[] = {
+        "visibleEquipmentEnabled", "windEnabled", "grassEnabled", "hpBarsEnabled", "damageNumbersEnabled",
+        // renut.8: the save preview reads a 512x288 picture back and writes it to the card on the game thread at every
+        // save, autosaves included (issue 10: the hitch on entering an area went away with it off)
+        "savePreview"};
+    int found = 0, changed = 0;
+    for (const char* key : kOff) {
+        auto* var = config::GetConfigVar(fmt::format("mod.com_dusklight_twilit__essentials.{}", key));
+        auto* b = dynamic_cast<config::ConfigVar<bool>*>(var);
+        if (b == nullptr) {
+            continue;
+        }
+        ++found;
+        if (b->getValue()) {
+            b->setValue(false);
+            ++changed;
+        }
+    }
+    if (found == 0) {
+        return -1;
+    }
+    config::save();
+    return changed;
 }
 
 bool canApplyOverride(int profile, std::string& whyNot) {

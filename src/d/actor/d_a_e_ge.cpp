@@ -290,7 +290,7 @@ DUSK_NOINLINE bool daE_GE_c::checkCircleSpeedAdd(cXyz* i_src, cXyz* param_1) {
     return abs((s16)(field_0xb8c - targetAngleY)) < 0x2000;
 }
 
-void daE_GE_c::setAddCalcSpeed(cXyz& param_0, cXyz const& param_1, f32 param_2, f32 param_3,
+DUSK_NOINLINE void daE_GE_c::setAddCalcSpeed(cXyz& param_0, cXyz const& param_1, f32 param_2, f32 param_3,
                                f32 param_4, f32 param_5) {
     // Can't prove that this exists in debug but it seems necessary for the logic
     cXyz diff_vec = param_1 - param_0;

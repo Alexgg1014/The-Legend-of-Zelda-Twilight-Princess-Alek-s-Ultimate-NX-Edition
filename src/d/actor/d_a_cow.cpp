@@ -1381,7 +1381,7 @@ void daCow_c::setCowInCage() {
     }
 }
 
-void daCow_c::setEnterCount() {
+DUSK_NOINLINE void daCow_c::setEnterCount() {  // aleks2 (1.2.1): Twilit Essentials 3.3.9 hooks it
     dTimer_createGetIn2D(2, current.pos);
     dMeter2Info_setNowCount(dMeter2Info_getNowCount() + 1);
 

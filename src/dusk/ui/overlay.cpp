@@ -34,6 +34,8 @@
 #include <TargetConditionals.h>
 #endif
 
+
+extern uint64_t g_duskModsLiveNs;  // renut-lab: mods/svc/hook.cpp
 namespace dusk::ui {
 namespace {
 constexpr borealis::Log Log{"dusk::ui::overlay"};
@@ -316,6 +318,7 @@ void Overlay::update() {
 
             const Uint64 perfFreq = SDL_GetPerformanceFrequency();
             float fps = aurora_get_fps();
+            ++mFramesSinceLabel;  // renut-lab
 
             const Uint64 now = SDL_GetPerformanceCounter();
             // Limit updates to twice per second
@@ -324,7 +327,15 @@ void Overlay::update() {
                 static_cast<double>(now - mFpsLastUpdate) >= 0.5 * static_cast<double>(perfFreq);
             if (refreshLabel) {
                 mFpsLastUpdate = now;
-                std::string label = fmt::format("{:.0f} FPS", fps);
+                // renut-lab: with mods running hooks on the game thread, their cost per frame since the last label
+                // (sampled 1 call in 64, as the heartbeat's "mods cpu per frame"): to see what a mod's option costs.
+                const uint64_t modsNs = g_duskModsLiveNs;
+                const uint64_t frames = mFramesSinceLabel;
+                const double modsMs = frames != 0 ? static_cast<double>(modsNs - mModsNsAtLabel) / 1e6 / frames : 0.0;
+                mModsNsAtLabel = modsNs;
+                mFramesSinceLabel = 0;
+                std::string label = modsMs >= 0.05 ? fmt::format("{:.0f} FPS | mods {:.1f} ms", fps, modsMs)
+                                                   : fmt::format("{:.0f} FPS", fps);
                 if (label != mFpsLabel) {  // 720p60 step 12: an unchanged label needs no new RmlUi layer
                     mFpsLabel = std::move(label);
                     mFpsLabelChanged = true;

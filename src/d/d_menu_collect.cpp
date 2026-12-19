@@ -441,7 +441,7 @@ bool dMenu_Collect2D_c::isFishIconVisible() {
     return false;
 }
 
-bool dMenu_Collect2D_c::isSkillIconVisible() {
+DUSK_NOINLINE bool dMenu_Collect2D_c::isSkillIconVisible() {
         /* dSv_event_flag_c::F_0338 - Secret techniques - Obtained 1 secret techinques - Shield attack */
     if (dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[338]) ||
         /* dSv_event_flag_c::F_0339 - Secret techniques - Obtained 2 secret techinques */
@@ -1321,7 +1321,7 @@ LAB_802bab54:
     }
 }
 
-void dMenu_Collect2D_c::cursorPosSet() {
+DUSK_NOINLINE void dMenu_Collect2D_c::cursorPosSet() {
     for (int i = 0; i < 7; i++) {
         for (int j = 0; j < 6; j++) {
             if (getItemTag(i, j, true) != 0) {
@@ -1623,7 +1623,7 @@ void dMenu_Collect2D_c::setPohMaxNum(u8 i_pohNum) {
     }
 }
 
-void dMenu_Collect2D_c::setEquipItemFrameColorSword(int i_frame) {
+DUSK_NOINLINE void dMenu_Collect2D_c::setEquipItemFrameColorSword(int i_frame) {
     static const u64 tag[2] = {
         MULTI_CHAR('ken_g_0'),
         MULTI_CHAR('ken_g_1'),
@@ -1680,7 +1680,7 @@ void dMenu_Collect2D_c::setEquipItemFrameColorSword(int i_frame) {
     }
 }
 
-void dMenu_Collect2D_c::setEquipItemFrameColorShield(int i_frame) {
+DUSK_NOINLINE void dMenu_Collect2D_c::setEquipItemFrameColorShield(int i_frame) {
     static const u64 tag[2] = {
         MULTI_CHAR('tate_g_0'),
         MULTI_CHAR('tate_g_1'),
@@ -1728,7 +1728,7 @@ void dMenu_Collect2D_c::setEquipItemFrameColorShield(int i_frame) {
     }
 }
 
-void dMenu_Collect2D_c::setEquipItemFrameColorClothes(int i_frame) {
+DUSK_NOINLINE void dMenu_Collect2D_c::setEquipItemFrameColorClothes(int i_frame) {
     static const u64 tag[3] = {
         MULTI_CHAR('fuku_g_0'),
         MULTI_CHAR('fuku_g_1'),
@@ -2633,7 +2633,7 @@ void dMenu_Collect2D_c::setBButtonString(u16 i_stringID) {
     }
 }
 
-void dMenu_Collect2D_c::setItemNameString(u8 param_0, u8 param_1) {
+DUSK_NOINLINE void dMenu_Collect2D_c::setItemNameString(u8 param_0, u8 param_1) {
     if (field_0x22d[param_0][param_1] == 0) {
         setItemNameStringNull();
     } else {
@@ -2759,7 +2759,7 @@ dMenu_Collect3D_c::~dMenu_Collect3D_c() {
 }
 
 
-void dMenu_Collect3D_c::_create() {
+DUSK_NOINLINE void dMenu_Collect3D_c::_create() {
     mpHeap->getTotalFreeSize();
     mpSolidHeap = mDoExt_createSolidHeapToCurrent(0x25800, mpHeap, 0x20);
     JKRHEAP_NAME(mpSolidHeap, "dMenu_Collect3D_c::mpSolidHeap");

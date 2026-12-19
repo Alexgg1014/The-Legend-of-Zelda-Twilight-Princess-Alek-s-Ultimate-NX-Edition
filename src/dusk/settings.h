@@ -88,6 +88,7 @@ enum class GpuBoostLevel : u8 {
     Off = 0,     // 307.2 MHz, what the system gives homebrew
     Mhz384 = 1,  // 0x00020004: CPU 1020, GPU 384, memory 1331.2
     Mhz460 = 2,  // 0x92220008: CPU 1020, GPU 460.8, memory 1331.2
+    Mhz460Ram1600 = 3,  // renut-lab: 0x92220007: CPU 1020, GPU 460.8, memory 1600 (verified at run time)
 };
 
 enum class LetterboxMode : u8 {
@@ -182,7 +183,7 @@ struct ConfigEnumRange<InterpQuality> {
 template <>
 struct ConfigEnumRange<GpuBoostLevel> {
     static constexpr auto min = GpuBoostLevel::Off;
-    static constexpr auto max = GpuBoostLevel::Mhz460;
+    static constexpr auto max = GpuBoostLevel::Mhz460Ram1600;
 };
 
 template <>

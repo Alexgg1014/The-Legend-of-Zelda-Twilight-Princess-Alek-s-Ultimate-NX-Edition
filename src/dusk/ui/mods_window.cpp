@@ -1,5 +1,11 @@
 #include "mods_window.hpp"
 
+#ifdef __SWITCH__
+#include "dusk/hd_pack/hd_pack.hpp"
+#endif
+#include "dusk/config.hpp"
+#include "dusk/perf_profile_apply.hpp"
+
 #include <borealis/log.hpp>
 
 #include "clamped_text.hpp"
@@ -484,6 +490,7 @@ void ModsWindow::build_content(Rml::Element* content) {
     auto& online = listPane.add_child<OnlineModsEntry>();
     mOnlineEntry = &online;
     listPane.register_control(online, detailPane, [this](Pane& pane) { build_online(pane); });
+    // renut-lab: Storm's Dusklight HD pack moved to the mod browser, pinned above the catalog (mod_browser.cpp).
     const bool hasInstalledMods = !mods::ModLoader::instance().mods().empty();
     // aleks2 (DM1-c): everything that waits for a restart, in one place -- until DM1-b this was a toast and
     // a log line. It lasts until the game restarts, which is what clears it.
@@ -629,6 +636,24 @@ void ModsWindow::build_detail(Pane& pane, mods::LoadedMod& mod) {
         append_text(description, mod.metadata.description);
     }
 
+#ifdef __SWITCH__
+    // renut-lab: Twilit Essentials' own options that cost the game thread most on the Switch (console 2026-12-15:
+    // ~5.3 ms a frame with all of them; visible equipment alone 1.4-3.2 ms, it updates a whole model per item every
+    // frame). Only the mod's own settings change, through its config vars (it is told at once); the player can turn
+    // any of them back on in its menu. Nothing in the mod's code is touched.
+    if (mod.active && mod.metadata.id == "com.dusklight.twilit_essentials") {
+        pane.add_button({.text = "Apply Switch preset (faster)"}).on_pressed([] {
+            mDoAud_seStartMenu(kSoundClick);
+            const int changed = std::max(0, profile::applyTwilitSwitchPreset());
+            push_toast({.title = "Twilit Essentials: Switch preset",
+                .content = changed != 0 ? fmt::format("{} option(s) turned off: visible equipment, wind, grass, "
+                                                      "HP bars, damage numbers, save preview.", changed)
+                                        : std::string{"Already applied."},
+                .duration = std::chrono::seconds(5)});
+        });
+    }
+#endif
+
     if (mod.active) {
         mods::svc::ui_build_mods_panels(mod, pane);
     }
@@ -697,6 +722,16 @@ void ModsWindow::mark_current_entry() {
 
 void ModsWindow::update() {
     ZoneScopedN("Mod manager update");
+#ifdef __SWITCH__
+    dusk::hd_pack::poll();
+    if (mHdPackButton != nullptr) {
+        std::string label = dusk::hd_pack::button_label();
+        if (label != mHdPackLabel) {
+            mHdPackLabel = std::move(label);
+            mHdPackButton->set_text(mHdPackLabel);
+        }
+    }
+#endif
     auto& loader = mods::ModLoader::instance();
     bool dirty = loader.generation() != mLoaderGeneration;
     if (dirty) {

@@ -1050,7 +1050,7 @@ static BOOL heapSizeCheck() {
 }
 #endif
 
-bool dScnPly_c::resetGame() {
+DUSK_NOINLINE bool dScnPly_c::resetGame() {
     if (fpcM_GetName(this) == fpcNm_OPENING_SCENE_e) {
         #if TARGET_PC
         toggleAutoSave(false);

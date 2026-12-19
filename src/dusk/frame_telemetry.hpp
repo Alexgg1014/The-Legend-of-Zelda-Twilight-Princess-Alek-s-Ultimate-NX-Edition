@@ -44,6 +44,8 @@ struct GpuStatus {
     std::uint64_t measured = 0;  // frames read back since launch
     std::uint64_t skipped = 0;
 };
+// renut.8: the frames since the last call, one heartbeat line (GPU ms, game thread, bound shares); empty if none.
+std::string take_window();
 GpuStatus gpu_status();
 
 // Benchmark capture: every frame between begin and end.

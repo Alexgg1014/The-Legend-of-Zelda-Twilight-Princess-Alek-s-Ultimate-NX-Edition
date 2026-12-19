@@ -25,6 +25,12 @@
 #endif
 #endif
 
+#if defined(__SWITCH__)
+#include <cstdint>
+extern "C" void svcSleepThread(int64_t nano);  // libnx (switch/kernel/svc.h), without pulling libnx's names in here
+extern bool g_duskLimiterKernelSleep;  // renut-lab: frame_telemetry.cpp, perf-lab.ini limiter_sleep
+#endif
+
 class Limiter {
 public:
   using duration_t = Uint64;
@@ -152,6 +158,18 @@ private:
       }
   }
 #else
+#if defined(__SWITCH__)
+  // renut-lab (Renut base docs, port 698): SDL_DelayPrecise sleeps in 1 ms steps and spins the last stretch on the
+  // game's core; one kernel sleep wakes on time on Horizon. perf-lab.ini limiter_sleep = sdl goes back.
+  void NanoSleep(const duration_t duration) {
+    if (g_duskLimiterKernelSleep) {
+      svcSleepThread(static_cast<int64_t>(duration));
+    } else {
+      SDL_DelayPrecise(duration);
+    }
+  }
+#else
   void NanoSleep(const duration_t duration) { SDL_DelayPrecise(duration); }
+#endif
 #endif
 };

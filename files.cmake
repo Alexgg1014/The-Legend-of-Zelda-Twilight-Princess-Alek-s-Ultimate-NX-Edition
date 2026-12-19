@@ -1448,6 +1448,8 @@ set(DUSK_FILES
         src/dusk/companion_dmap.cpp
         src/dusk/dualscreen.h
         src/dusk/dualscreen.cpp
+        src/dusk/actor_cost.cpp
+        src/dusk/anim_lod.cpp
         src/dusk/guide/convert.cpp
         src/dusk/guide/store.cpp
         src/dusk/guide/fetch.cpp

@@ -39,7 +39,20 @@ constexpr std::array kExtendedZones{
     Zone{"D_MN05", 0, 0, -1, "Forest Temple", "light-dungeon"},
 };
 
+// renut.8: tour_zones = heavy (the default) -- where Alex's 2017 Switch falls under 60 with Twilit at 720p
+// (console logs 2026-12-16/17): Hyrule Field (130-190 actors), Castle Town's centre (room 1: 39 passers, 148 actors,
+// 43 FPS), Outside Castle Town West, Kakariko and Ordon (its fish). Every class starts with "heavy", so a tour matrix
+// measures each value in each of them.
+constexpr std::array kHeavyZones{
+    kZones[3],
+    Zone{"F_SP116", 1, 0, -1, "Castle Town (centre)", "heavy-town"},
+    kZones[0],
+    Zone{"F_SP109", 0, 0, -1, "Kakariko Village", "heavy-village"},
+    Zone{"F_SP103", 0, 1, -1, "Ordon Village", "heavy-fish"},
+};
+
 bool g_extended = false;
+bool g_heavy = false;
 
 const char* status_name(ZoneStatus status) {
     return shader_prep::zone_status_name(status);
@@ -249,6 +262,9 @@ std::span<const Zone> zones() {
 }
 
 std::span<const Zone> base_zones() {
+    if (g_heavy) {
+        return kHeavyZones;
+    }
     if (g_extended) {
         return kExtendedZones;
     }
@@ -257,6 +273,10 @@ std::span<const Zone> base_zones() {
 
 void set_extended(bool extended) {
     g_extended = extended;
+}
+
+void set_heavy(bool heavy) {
+    g_heavy = heavy;
 }
 
 std::vector<MatrixAxis> parse_matrix(std::string_view spec, std::string& notes) {

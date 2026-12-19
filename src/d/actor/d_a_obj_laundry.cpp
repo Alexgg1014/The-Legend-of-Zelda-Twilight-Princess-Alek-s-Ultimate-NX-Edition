@@ -77,7 +77,7 @@ static f32 dummy(cXyz v) {
     return 40.0f + v.abs();
 }
 
-void daObjLdy_c::setNormalClothPos() {
+DUSK_NOINLINE void daObjLdy_c::setNormalClothPos() {
     cXyz adjustedPosition;
     cXyz windVector = dKyw_get_AllWind_vecpow(&current.pos);
     windVector *= mAttr.field_0xc * mAttr.field_0x10;

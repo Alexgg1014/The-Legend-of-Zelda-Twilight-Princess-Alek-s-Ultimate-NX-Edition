@@ -149,11 +149,53 @@ void fopAcM_setRoomLayer(void* i_proc, int i_roomNo) {
     }
 }
 
+#if TARGET_PC
+namespace {
+// aleks2 (renut-lab): actor ID -> actor. An entry is trusted only while that actor is still in the actor queue
+// (its actor_tag in use) and still has that ID; otherwise the walk runs as before and refills the entry. Deleted
+// actors are forgotten in fopAc_Delete, before their heap goes. Game thread only, like the actor queue itself.
+struct IndexEntry {
+    fpc_ProcID id;
+    fopAc_ac_c* actor;
+};
+constexpr u32 kIndexSize = 4096;  // a power of two; a stage has a few hundred actors
+IndexEntry s_actorIndex[kIndexSize];
+}  // namespace
+
+fopAc_ac_c* fopAcM_SearchByIDIndexed(fpc_ProcID id) {
+    if (id == fpcM_ERROR_PROCESS_ID_e) {
+        return NULL;  // no process ever has it: the walk would find nothing
+    }
+    IndexEntry& e = s_actorIndex[id & (kIndexSize - 1)];
+    if (e.actor != NULL && e.id == id && e.actor->actor_tag.mbIsUse && fopAcM_GetID(e.actor) == id) {
+        return e.actor;
+    }
+    fopAc_ac_c* found = (fopAc_ac_c*)fopAcIt_Judge(fpcSch_JudgeByID, &id);
+    if (found != NULL) {
+        e.id = id;
+        e.actor = found;
+    }
+    return found;
+}
+
+void fopAcM_IndexForget(fopAc_ac_c* actor) {
+    const fpc_ProcID id = fopAcM_GetID(actor);
+    IndexEntry& e = s_actorIndex[id & (kIndexSize - 1)];
+    if (e.actor == actor) {
+        e.actor = NULL;
+    }
+}
+#endif
+
 s32 fopAcM_SearchByID(fpc_ProcID i_actorID, fopAc_ac_c** i_outActor) {
     if (fpcM_IsCreating(i_actorID)) {
         *i_outActor = NULL;
     } else {
+#if TARGET_PC
+        *i_outActor = fopAcM_SearchByIDIndexed(i_actorID);
+#else
         *i_outActor = (fopAc_ac_c*)fopAcIt_Judge((fopAcIt_JudgeFunc)fpcSch_JudgeByID, &i_actorID);
+#endif
         if (*i_outActor == NULL) {
             return 0;
         }

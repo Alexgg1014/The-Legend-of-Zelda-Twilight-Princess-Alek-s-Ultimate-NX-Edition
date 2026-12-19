@@ -32,13 +32,32 @@ std::atomic<int> s_startedModThreads{0};
 struct Start {
     void* (*fn)(void*);
     void* arg;
+    bool counted;
 };
+
+// renut.9: with four cores (a forwarder with our NPDM, src/dusk/four_cores.cpp) libnx's pthread_create gives a new
+// thread the process's whole mask, so any thread could land on core 3, which Horizon's own services share. Core 3 is
+// kept for the FIFO worker: a new thread takes it out of its own mask first thing (a thread can always change its
+// own mask at once; another's waits until it leaves its core). Threads that want core 3 set it afterwards.
+bool process_has_core3() {
+    static const bool s_has = [] {
+        u64 mask = 0;
+        return R_SUCCEEDED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) && (mask & 0x8) != 0 &&
+               (mask & 0x7) != 0;
+    }();
+    return s_has;
+}
 
 void* counted_entry(void* p) {
     const Start start = *static_cast<Start*>(p);
     delete static_cast<Start*>(p);
+    if (process_has_core3()) {
+        svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, 0x7);
+    }
     void* result = start.fn(start.arg);
-    s_liveModThreads.fetch_sub(1, std::memory_order_relaxed);
+    if (start.counted) {
+        s_liveModThreads.fetch_sub(1, std::memory_order_relaxed);
+    }
     return result;
 }
 
@@ -122,10 +141,22 @@ bool started_by_mod() {
 extern "C" {
 
 int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*fn)(void*), void* arg) {
-    if (!started_by_mod() && !state_from_mod(fn, arg)) {
+    const bool fromMod = started_by_mod() || state_from_mod(fn, arg);
+    if (!fromMod && !process_has_core3()) {
         return __real_pthread_create(thread, attr, fn, arg);
     }
-    auto* start = new (std::nothrow) Start{fn, arg};
+    if (!fromMod) {
+        auto* start = new (std::nothrow) Start{fn, arg, false};
+        if (start == nullptr) {
+            return __real_pthread_create(thread, attr, fn, arg);
+        }
+        const int rc = __real_pthread_create(thread, attr, &counted_entry, start);
+        if (rc != 0) {
+            delete start;
+        }
+        return rc;
+    }
+    auto* start = new (std::nothrow) Start{fn, arg, true};
     if (start == nullptr) {
         return __real_pthread_create(thread, attr, fn, arg);
     }

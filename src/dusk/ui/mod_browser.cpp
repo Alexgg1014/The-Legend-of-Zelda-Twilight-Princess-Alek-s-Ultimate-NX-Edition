@@ -1,4 +1,7 @@
 #include "mod_browser.hpp"
+#ifdef __SWITCH__
+#include "dusk/hd_pack/hd_pack.hpp"
+#endif
 
 #include <borealis/update.hpp>
 #include "bool_button.hpp"
@@ -351,6 +354,94 @@ private:
     std::string mLabel;
     Rml::Element* mStatus = nullptr;
 };
+
+#ifdef __SWITCH__
+// renut-lab: Storm's Dusklight HD texture pack, pinned at the top of the browser (it is not in our catalog: it comes
+// from GameBanana and is streamed by dusk::hd_pack). Its screenshot is GameBanana's; the bar is the install's progress.
+class HdPackCard final : public Button {
+public:
+    static constexpr const char* kId = "dusklight-hd-pack";
+
+    HdPackCard(Rml::Element* parent, std::function<void(std::string)> onImage)
+        : Button{parent, Props{}}, mOnImage{std::move(onImage)} {
+        mRoot->SetClass("catalog-card", true);
+        mRoot->SetClass("catalog-card-pinned", true);
+        mRoot->SetAttribute("mod-id", kId);
+        mArt = append(mRoot, "catalog-card-art");
+        mArtImage = append(mArt, "catalog-card-art-image");
+        auto* placeholder = append(mArt, "catalog-card-art-placeholder");
+        append_text(append(placeholder, "icon"), material_icon("texture"));
+        mArt->SetClass("image-failed", true);
+
+        auto* body = append(mRoot, "catalog-card-body");
+        auto* pin = append(body, "small");
+        append_text(pin, "Pinned · Texture pack");
+        auto* identity = append(body, "section");
+        append_text_element(identity, "h2", "Dusklight HD");
+        append_text_element(identity, "small", "by Storm · GameBanana");
+        mStatus = append(body, "p");
+        auto* bar = append(body, "hd-progress");
+        mBar = bar;
+        mFill = append(bar, "hd-progress-fill");
+        auto* footer = append(body, "footer");
+        mAction = append(footer, "small");
+        mAction->SetClass("size", true);
+        on_pressed([] { hd_pack::press(); });
+        hd_pack::check_once();
+        update();
+    }
+
+    void update() override {
+        hd_pack::poll();
+        const auto c = hd_pack::card();
+        if (c.status != mStatusText) {
+            set_text_content(mStatus, c.status);
+            mStatusText = c.status;
+        }
+        if (c.action != mActionText) {
+            set_text_content(mAction, c.action);
+            mActionText = c.action;
+        }
+        const bool available = c.state == hd_pack::State::NeedsInstall || c.state == hd_pack::State::NeedsUpdate;
+        mAction->SetClass("update-available", available);
+        mAction->SetClass("installed", c.state == hd_pack::State::UpToDate || c.state == hd_pack::State::Done);
+        const int pct = c.progress < 0 ? -1 : static_cast<int>(c.progress * 1000.0f);
+        if (pct != mPct) {
+            mPct = pct;
+            mBar->SetClass("active", pct >= 0);
+            mFill->SetProperty("width", fmt::format("{:.1f}%", pct < 0 ? 0.0 : pct / 10.0));
+        }
+        if (!c.previewUrl.empty() && c.previewUrl != mPreview) {
+            mPreview = c.previewUrl;
+            auto source = remote_image_source(mPreview, c.previewWidth, c.previewHeight, 530);
+            std::string key = escape(source);
+            mArtImage->SetProperty("decorator", fmt::format(R"(image-effects("{}" cover))", key));
+            mArtImage->SetClass("has-image", true);
+            mArtSource = key;
+            mArt->SetClass("image-failed", false);
+            if (mOnImage) {
+                mOnImage(key);
+            }
+        }
+        if (!mArtSource.empty()) {
+            const bool failed = remote_image_failed(mArtSource);
+            mArt->SetClass("image-failed", failed);
+        }
+        Button::update();
+    }
+
+private:
+    std::function<void(std::string)> mOnImage;
+    Rml::Element* mArt = nullptr;
+    Rml::Element* mArtImage = nullptr;
+    Rml::Element* mStatus = nullptr;
+    Rml::Element* mAction = nullptr;
+    Rml::Element* mBar = nullptr;
+    Rml::Element* mFill = nullptr;
+    std::string mStatusText, mActionText, mPreview, mArtSource;
+    int mPct = -2;
+};
+#endif
 
 class ScreenshotViewer final : public Window {
 public:
@@ -1210,6 +1301,20 @@ void ModBrowser::build_content(Rml::Element* content) {
     Component* resultFocus = nullptr;
     Component* retryFocus = nullptr;
     auto* viewport = append(resultsRoot, "catalog-viewport");
+#ifdef __SWITCH__
+    if (mQuery.page <= 1 && mQuery.search.empty() && mQuery.category.empty()) {
+        auto* pinnedRoot = append(viewport, "catalog-pinned");
+        auto& pinned = results.add_existing_item<NavGroup>(pinnedRoot, NavGroup::Props{
+                                                                       .layout = NavGroup::Layout::Horizontal,
+                                                                       .horizontalBoundary = NavGroup::Boundary::Bubble,
+                                                                       .verticalBoundary = NavGroup::Boundary::Bubble,
+                                                                   });
+        pinned.add_item<HdPackCard>([this](std::string source) {
+            mCardImages[HdPackCard::kId] = {std::move(source)};
+            update_image_hints(true);
+        });
+    }
+#endif
 
     if (mState == State::Ready && mPage && !mPage->mods.empty()) {
         auto* gridRoot = append(viewport, "catalog-grid");

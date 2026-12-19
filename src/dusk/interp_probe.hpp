@@ -17,7 +17,10 @@
 namespace dusk::interp_probe {
 
 constexpr int kRejectRunToProbe = 60;  // about 2 s at 30 frames a second, 4 s in the 15 fps lock
-constexpr int kProbeFrames = 8;        // game_clock.cpp's kInterpCostMinSamples: enough for the p90 again
+// hd-pack-lab (15 fps lock, console 2026-12-14): 8 was exactly kInterpCostMinSamples, and the first probe frame's
+// sample is always discarded (it follows a predictive sleep), so the p90 never came back and the prediction fell to
+// the EMA frozen during the rejects (178.3 ms four probes in a row). 12 leaves room for discarded samples.
+constexpr int kProbeFrames = 12;
 
 struct Probe {
     int rejectRun = 0;    // predictive rejects since the last interpolated-only frame drawn

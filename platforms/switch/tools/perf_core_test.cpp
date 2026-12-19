@@ -47,7 +47,8 @@ static std::vector<FrameSample> window(int n, int missed, float missInterval, fl
 
 static void test_options() {
     auto o = parse_lab_options("");
-    CHECK(o.gpuTiming == GpuTiming::Auto && o.rtPool == 4 && o.drsSteps.size() == 3 && o.drsTargetFps == 30);
+    // renut.8: GPU timing always on by default (the heartbeat's frames line).
+    CHECK(o.gpuTiming == GpuTiming::Always && o.rtPool == 4 && o.drsSteps.size() == 3 && o.drsTargetFps == 30);
     CHECK(o.unknown.empty());
     o = parse_lab_options(
         "# comment\n[perf]\ngpu_timing = off\r\nrt_pool=0\ndrs_steps= 100, 90 ,80,70\ndrs_target_fps=20\n"
@@ -66,7 +67,7 @@ static void test_options() {
     CHECK((o.drsSteps == std::vector<int>{100, 85, 75}));
     CHECK(o.drsTargetFps == 30);
     CHECK(o.stressIntervalMs == 2000);
-    CHECK(o.gpuTiming == GpuTiming::Auto);
+    CHECK(o.gpuTiming == GpuTiming::Always);
     CHECK(o.unknown.find("rt_pool=9") != std::string::npos);
     CHECK(o.unknown.find("gpu_timing=maybe") != std::string::npos);
     CHECK(!describe(parse_lab_options("")).empty());
@@ -119,12 +120,25 @@ static void test_options() {
         CHECK(!parse_lab_options("mallinfo_guard = always\n").mallinfoGuardWarmupOnly);
         CHECK(parse_lab_options("audio_core = 1\n").audioCore == 1);
         const auto o = parse_lab_options("tour_zones = extended\nmallinfo_guard = warmup\naudio_core = 2\ngpu_level = 384\n");
-        CHECK(o.tourExtended && o.mallinfoGuardWarmupOnly && o.audioCore == 2 && o.gpuLevel == 1 && o.unknown.empty());
+        CHECK(!o.tourHeavy && o.mallinfoGuardWarmupOnly && o.audioCore == 2 && o.gpuLevel == 1 && o.unknown.empty());
         CHECK(parse_lab_options("gpu_level = 460\n").gpuLevel == 2 && parse_lab_options("gpu_level = off\n").gpuLevel == 0);
         CHECK(!parse_lab_options("audio_core = 3\n").unknown.empty());
         CHECK(!parse_lab_options("gpu_level = 500\n").unknown.empty());
         CHECK(!d.profileFifo && parse_lab_options("profile_fifo = 1\n").profileFifo);
         CHECK(describe(o).find("tour_zones=extended mallinfo_guard=warmup audio_core=2 gpu_level=1") != std::string::npos);
+    }
+    // renut.8: the heavy tour (Balanced vs Performance, skeleton LOD on vs off, GPU 384) is the default.
+    {
+        const auto d = parse_lab_options("");
+        CHECK(d.tourHeavy && d.tourGpuLevel == 1 && d.animLod && d.preset == -1);
+        CHECK(d.tourMatrix == "preset:balanced,performance; anim_lod:1,0");
+        CHECK(describe(d).find("tour_zones=heavy") != std::string::npos);
+        CHECK(describe(d).find("tour_gpu=1 anim_lod=1") != std::string::npos);
+        CHECK(!parse_lab_options("tour_zones = standard\n").tourHeavy);
+        CHECK(parse_lab_options("tour_gpu = keep\n").tourGpuLevel == -1 && parse_lab_options("tour_gpu = 460\n").tourGpuLevel == 2);
+        CHECK(!parse_lab_options("anim_lod = 0\n").animLod);
+        CHECK(parse_lab_options("preset = balanced\n").preset == 1 && parse_lab_options("preset = performance\n").preset == 2);
+        CHECK(!parse_lab_options("preset = ultra\n").unknown.empty());
     }
     // v1.1-perf-lab-3: malloc_direct, rwlock_quiet, fifo_quiet; on by default since v1.1-beta2.
     {
