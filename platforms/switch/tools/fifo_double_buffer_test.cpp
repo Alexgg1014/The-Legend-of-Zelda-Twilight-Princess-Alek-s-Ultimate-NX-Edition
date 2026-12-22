@@ -39,6 +39,7 @@ void log_internal(AuroraLogLevel level, const char* module, const char* message,
 }
 namespace thread {
 void set_current(const Options&) noexcept {}
+void repin_if_changed(Affinity, uint32_t&) noexcept {}
 }  // namespace thread
 }  // namespace aurora
 
