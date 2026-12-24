@@ -249,7 +249,9 @@ def main():
     args = ninja_flags(a.build, a.tu)
     ours, dropped_ours = compile_probe(a.cxx, a.objdump, args, a.ours_include, a.work / "ours.cpp",
                                        a.work / "ours.o", facts)
-    theirs, dropped_up = compile_probe(a.cxx, a.objdump, args, a.upstream / "include", a.work / "upstream.cpp",
+    # Dusklight 2.0.4 builds as C++23 (endian.h uses std::byteswap); this tree stays C++20.
+    up_args = [re.sub(r"^(-std=\w+\+\+)20$", r"\g<1>23", x) for x in args]
+    theirs, dropped_up = compile_probe(a.cxx, a.objdump, up_args, a.upstream / "include", a.work / "upstream.cpp",
                                        a.work / "upstream.o", facts)
     diffs = []
     for f in facts:

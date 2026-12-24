@@ -961,6 +961,7 @@ void dFlower_packet_c::draw() {
         GXLoadPosMtxImm(identity, GX_PNMTX0);
         GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
 
+        const bool noDistanceCull = dusk::getSettings().game.noActorDistanceCull;
         for (int bucket = 0; bucket < 2; bucket++) {
             const bool cut = bucket != 0;
             const batch::LeafTemplate& tpl = cut ? mTplHana00Cut : mTplHana00;
@@ -968,7 +969,7 @@ void dFlower_packet_c::draw() {
             bool open = false;
             u32 emitted = 0;
             for (dFlower_data_c* flower = first; flower != nullptr; flower = flower->mp_next) {
-                if (cLib_checkBit<u8>(flower->m_state, 4) ||
+                if ((!noDistanceCull && cLib_checkBit<u8>(flower->m_state, 4)) ||
                     cLib_checkBit<u8>(flower->m_state, 0x40))
                 {
                     continue;
@@ -1044,6 +1045,7 @@ void dFlower_packet_c::draw() {
 
         const batch::LeafTemplate* const buckets[3] = {
             &mTplHana01, &mTplHana01Cut00, &mTplHana01Cut};
+        const bool noDistanceCull = dusk::getSettings().game.noActorDistanceCull;
         for (int bucket = 0; bucket < 3; bucket++) {
             const batch::LeafTemplate& tpl = *buckets[bucket];
 
@@ -1051,7 +1053,7 @@ void dFlower_packet_c::draw() {
             u32 emitted = 0;
             int idx = 0;
             for (dFlower_data_c* flower = first; flower != NULL; flower = flower->mp_next, idx++) {
-                if (cLib_checkBit<u8>(flower->m_state, 4) ||
+                if ((!noDistanceCull && cLib_checkBit<u8>(flower->m_state, 4)) ||
                     !cLib_checkBit<u8>(flower->m_state, 0x40))
                 {
                     continue;

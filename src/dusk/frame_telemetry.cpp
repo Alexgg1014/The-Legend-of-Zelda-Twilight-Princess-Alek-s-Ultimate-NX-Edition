@@ -1,6 +1,7 @@
 #include "dusk/frame_telemetry.hpp"
 
 #include "dusk/game_clock.h"
+#include "dusk/hash.hpp"
 #include "dusk/main.h"
 #include "dusk/dev_mode.hpp"
 #include "dusk/settings.h"
@@ -53,6 +54,8 @@ extern u32 g_duskAudioCoreMask;   // audio/DuskAudioSystem.cpp (v1.1-perf-lab)
 #include <atomic>
 extern "C" std::atomic<bool> g_aleks2MallocDirect;  // platforms/switch/source/switch_libc_fast.cpp (v1.1-perf-lab-3)
 extern "C" std::atomic<bool> g_aleks2RwlockQuiet;
+extern "C" std::atomic<bool> g_aleks2MallocCache;  // 1.2.2
+extern "C" void aleks2_malloc_cache_thread();
 extern "C" int aleks2_sdl_audio_play_wait;  // SDL's Switch audio driver (cmake/SwitchSdlOverlay.cmake, 1.2.0-beta.1)
 #endif
 
@@ -113,9 +116,15 @@ void apply_fast_paths() {
 #ifdef __SWITCH__
     g_aleks2MallocDirect.store(g_lab.mallocDirect, std::memory_order_relaxed);
     g_aleks2RwlockQuiet.store(g_lab.rwlockQuiet, std::memory_order_relaxed);
+    g_aleks2MallocCache.store(g_lab.mallocCache, std::memory_order_relaxed);  // 1.2.2
+    aleks2_malloc_cache_thread();
+    hash::g_sha256Hw = g_lab.sha256Hw;
     __atomic_store_n(&aleks2_sdl_audio_play_wait, g_lab.audioPlayWait ? 1 : 0, __ATOMIC_RELAXED);
 #endif
     aurora_gx_set_fifo_quiet(g_lab.fifoQuiet);
+    aurora_gfx_set_ordered(g_lab.modGfxOrdered);  // 1.2.2
+    aurora_gx_set_dl_ref(g_lab.dlRef);
+    aurora_gx_set_replay_mode(static_cast<AuroraReplayMode>(g_lab.interpReplay));
     aurora_gx_set_end_frame_mode(g_lab.endFrameMode);  // 720p60 step 1
 }
 }  // namespace
@@ -226,7 +235,7 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
         "hud_fast", "minimap_pan", "swap_interval", "fifo_fast", "warmup_fade_boost", "arg_shield",
         "hud_cull_alpha0", "hook_fast", "vsync_relaxed", "mallinfo_guard", "audio_core", "gpu_level",
         "malloc_direct", "rwlock_quiet", "fifo_quiet", "audio_play_wait", "interp_predict", "end_frame_mode", "mist_scale", "end_frame_slack", "frame_limiter", "grass_block",
-        "anim_lod", "preset"};  // renut.8
+        "mod_gfx_sync", "interp_replay", "dl_ref", "malloc_cache", "anim_lod", "preset"};  // renut.8
     bool runtime = false;
     for (const auto k : kRuntime) {
         runtime = runtime || k == key;
@@ -292,6 +301,18 @@ bool set_lab_value(std::string_view key, std::string_view value, std::string& wh
         apply_fast_paths();
     } else if (key == "fifo_quiet") {
         g_lab.fifoQuiet = parsed.fifoQuiet;
+        apply_fast_paths();
+    } else if (key == "interp_replay") {
+        g_lab.interpReplay = parsed.interpReplay;  // 1.2.2
+        apply_fast_paths();
+    } else if (key == "dl_ref") {
+        g_lab.dlRef = parsed.dlRef;  // 1.2.2
+        apply_fast_paths();
+    } else if (key == "malloc_cache") {
+        g_lab.mallocCache = parsed.mallocCache;
+        apply_fast_paths();
+    } else if (key == "mod_gfx_sync") {
+        g_lab.modGfxOrdered = parsed.modGfxOrdered;  // 1.2.2
         apply_fast_paths();
     } else if (key == "gpu_level") {
         g_lab.gpuLevel = parsed.gpuLevel;  // v1.1-perf-lab: gpu_boost::tick() applies it on its next frame

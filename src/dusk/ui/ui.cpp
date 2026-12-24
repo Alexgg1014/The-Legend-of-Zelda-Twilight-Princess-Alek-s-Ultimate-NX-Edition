@@ -15,6 +15,7 @@
 #include "dusk/mods/queue.hpp"
 #include "dusk/mods/updates.hpp"
 #ifdef __SWITCH__
+#include "dusk/gamebanana/gamebanana.hpp"
 #include "dusk/self_update.hpp"
 #endif
 
@@ -475,6 +476,7 @@ void update() noexcept {
     mods::updates::update();
 #ifdef __SWITCH__
     self_update::update();  // V1-rc8: the in-app updater
+    gamebanana::poll();
 #endif
     if (!aurora::rmlui::is_initialized()) {
         return;

@@ -1,6 +1,7 @@
 #include "mod_browser.hpp"
 #ifdef __SWITCH__
 #include "dusk/hd_pack/hd_pack.hpp"
+#include "gamebanana_browser.hpp"
 #endif
 
 #include <borealis/update.hpp>
@@ -1276,6 +1277,12 @@ void ModBrowser::build_content(Rml::Element* content) {
     for (auto* control : {search.root(), category.root(), sort.root(), device.root()}) {
         control->SetClass("compact", true);
     }
+#ifdef __SWITCH__
+    // aleks2 (gamebanana-mods): the mods hosted on GameBanana have windows of their own.
+    auto& gameBanana = filters.add_item<Button>("More on GameBanana");
+    gameBanana.root()->SetClass("compact", true);
+    gameBanana.on_pressed([this] { push(std::make_unique<GameBananaBrowser>()); });
+#endif
 
     auto* resultsRoot = append(content, "catalog-results");
     auto& results =

@@ -5,6 +5,9 @@
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include <cstring>
+#if TARGET_PC
+#include <aurora/tuning.h>
+#endif
 
 J3DSkinNList::J3DSkinNList() {
     field_0x0 = NULL;
@@ -366,6 +369,10 @@ void J3DSkinDeform::changeFastSkinDL(J3DModelData* pModelData) {
         if (pnmtxIdxOffs != -1) {
             for (u16 j = 0; j < (u16)pShapeNode->getMtxGroupNum(); j++) {
                 u8* displayListStart = pShapeNode->getShapeDraw(j)->getDisplayList();
+#if TARGET_PC
+                // aleks2 (1.2.2, dl_ref): rewritten in place below; the FIFO worker may still have to read it.
+                aurora_gx_release_memory(displayListStart, pShapeNode->getShapeDraw(j)->getDisplayListSize());
+#endif
                 u8* dl = displayListStart;
                 u8* dst = displayListStart;
                 while ((dl - displayListStart) < pShapeNode->getShapeDraw(j)->getDisplayListSize()) {

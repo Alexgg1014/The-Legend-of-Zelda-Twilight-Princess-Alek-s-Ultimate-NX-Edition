@@ -4,7 +4,7 @@
   <h1>Dusklight — Alek's Ultimate NX Edition</h1>
 
   <p><b>A free, unofficial Nintendo Switch port of <a href="https://github.com/TwilitRealm/dusklight">Dusklight</a></b><br>
-  by <a href="https://github.com/Alexgg1014">Alexgg1014</a> · version <code>1.2.2</code></p>
+  by <a href="https://github.com/Alexgg1014">Alexgg1014</a> · version <code>1.3.0</code></p>
 
   <p>
     <a href="https://github.com/Alexgg1014/The-Legend-of-Zelda-Twilight-Princess-Alek-s-Ultimate-NX-Edition/releases/latest"><b>Download</b></a>
@@ -70,6 +70,7 @@ default, with Dawn (WebGPU) on Mesa's Vulkan driver as the alternative.
 
 **Mods**
 - An in-game browser for the Twilit Realm catalog. On 20 October 2026, 66 of its 69 mods passed this build's checks.
+- **GameBanana mods** too: browse, install, update and remove them from the game.
 - Mods made for PC run on the Switch without their authors rebuilding them.
 - Randomizer is built in, with a **Play / Randomizer** selector on the main menu.
 - [Texture packs](docs/user/texture-packs.md), [online co-op](docs/user/co-op.md) through the catalog's Crests of Courage,
@@ -242,7 +243,7 @@ this is meant to be sent upstream.
 - [devkitPro](https://devkitpro.org/): devkitA64, libnx and the [Switch branch of SDL3](https://github.com/devkitPro/SDL).
 - [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere).
 - [Dawn/Tint](https://dawn.googlesource.com/dawn), [Mesa](https://mesa3d.org/), [RmlUi](https://github.com/mikke89/RmlUi),
-  [Luau](https://luau.org/), [Tracy](https://github.com/wolfpld/tracy) and [funchook](https://github.com/kubo/funchook).
+  [Luau](https://luau.org/), [libarchive](https://libarchive.org/), [Tracy](https://github.com/wolfpld/tracy) and [funchook](https://github.com/kubo/funchook).
 - The full list is in the [third-party notices](docs/provenance/third-party-notices.md).
 
 ## License

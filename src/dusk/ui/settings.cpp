@@ -1620,8 +1620,9 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
                 pane.add_text(ready ? "Ready." : Rml::String{why});
                 pane.add_rml(Rml::String{
                     "<br/>Visits Hyrule Field, Castle Town's centre, Outside Castle Town (west), Kakariko and Ordon "
-                    "at GPU 384 MHz, and in each one measures Balanced, Performance and Balanced without the far "
-                    "actor animation saving. About 10 to 12 minutes."
+                    "at GPU 384 MHz, and in each one measures the game as it is, then without each of this version's "
+                    "changes in turn, and with a check of the interpolation (the picture judders during that "
+                    "one). About 17 to 20 minutes."
                     "<br/><br/>Controls are locked; <b>press Start</b> to cancel. Nothing is written to your save, "
                     "your settings come back afterwards and you are returned to where you were."
                     "<br/><br/>Report: <b>" + dusk::benchmark::report_directory() + "</b>"});
@@ -2464,6 +2465,8 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
             "Scales the size of the gameplay HUD (hearts, buttons, mini-map, etc.). Does not affect dialog boxes or menus.",
             50, 200, 5,
             [] { return getSettings().game.minimalHUD.getValue(); });
+        addSpeedrunDisabledOption("Increased Draw Distance", getSettings().game.noActorDistanceCull,
+            "Keeps far-away objects from culling, reducing pop-in. Lowers performance on Switch.");
         addOption("Restore Wii 1.0 Glitches", getSettings().game.restoreWiiGlitches,
             "Restores patched glitches from Wii USA 1.0, the first released version.");
         addOption("Enable Rotating Link Doll", getSettings().game.enableLinkDollRotation,
@@ -2538,6 +2541,8 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
             "Transform instantly by pressing R and Y simultaneously.");
         addOption("Aiming Reticle", getSettings().game.aimingReticle,
             "Shows the aiming reticle for bow and slingshot.");
+        addOption("No Hit Stun", getSettings().game.noHitStun,
+            "Disables hit stun frames after attacks.");
 
 
         leftPane.add_section("Speedrunning");
@@ -2691,6 +2696,8 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
             });
         addCheat("Invincible Enemies", getSettings().game.invincibleEnemies,
             "Prevents enemies from taking damage.");
+        addCheat("Infinite Epona Stamina", getSettings().game.infiniteEponaStamina,
+            "Prevents Epona's stamina from depleting.");
     });
 
     add_tab("Interface", [this](Rml::Element* content) {

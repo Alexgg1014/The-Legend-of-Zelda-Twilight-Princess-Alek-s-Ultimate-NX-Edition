@@ -46,12 +46,22 @@ inline void lerp(csXyz& out, const csXyz& lhs, const csXyz& rhs, float step) {
 }
 
 inline void lerp(Mtx& out, const Mtx& lhs, const Mtx& rhs, float step) {
+#if defined(__GNUC__)
+    // aleks2 (1.2.2): a row at a time; the scalar loop is not vectorized, as `out` could alias the inputs.
+    typedef float Row __attribute__((vector_size(16), aligned(4), may_alias));
+    for (size_t row = 0; row < 3; ++row) {
+        const Row l = *reinterpret_cast<const Row*>(lhs[row]);
+        const Row r = *reinterpret_cast<const Row*>(rhs[row]);
+        *reinterpret_cast<Row*>(out[row]) = l + (r - l) * step;
+    }
+#else
     for (size_t row = 0; row < 3; ++row) {
         for (size_t col = 0; col < 4; ++col) {
             const float l = lhs[row][col];
             out[row][col] = l + (rhs[row][col] - l) * step;
         }
     }
+#endif
 }
 
 inline Vec lerp(const Vec& lhs, const Vec& rhs, float step) {

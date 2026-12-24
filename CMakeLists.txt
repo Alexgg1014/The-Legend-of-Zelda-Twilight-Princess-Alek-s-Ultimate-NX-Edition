@@ -542,6 +542,7 @@ if (DUSK_PLATFORM_SWITCH)
             src/dusk/perf_core.cpp src/dusk/perf_report.cpp src/dusk/frame_telemetry.cpp src/dusk/drs_stress.cpp
             src/dusk/self_update.cpp src/dusk/self_update_core.cpp
             src/dusk/hd_pack/hd_pack.cpp src/dusk/hd_pack/hd_pack_core.cpp
+            src/dusk/gamebanana/gb_core.cpp src/dusk/gamebanana/gb_archive.cpp src/dusk/gamebanana/gamebanana.cpp src/dusk/ui/gamebanana_browser.cpp
             src/dusk/deko3d_policy.cpp)
     # aleks2 (deko3d rc12): the default-backend switch reaches this one file (cmake/SwitchOptions.cmake)
     if (ALEKS2_DEKO3D AND ALEKS2_DEKO3D_DEFAULT)
@@ -549,6 +550,9 @@ if (DUSK_PLATFORM_SWITCH)
     endif ()
     # aleks2 (H28): the benchmark names the build it ran on.
     include(platforms/switch/cmake/BuildIdentity.cmake)
+    # aleks2 (gamebanana-mods): .rar and .7z mods; only gb_archive.cpp uses it.
+    include(platforms/switch/third_party/libarchive/libarchive.cmake)
+    target_link_libraries(dusk_internal PRIVATE dusk_libarchive)
     # Standard-library territory: the game's forced-include PCH collides with it.
     set_source_files_properties(src/dusk/switch_mod_libstdcxx.cpp PROPERTIES
             SKIP_PRECOMPILE_HEADERS ON)

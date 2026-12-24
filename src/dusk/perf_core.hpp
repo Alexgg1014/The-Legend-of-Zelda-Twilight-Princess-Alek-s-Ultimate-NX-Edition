@@ -109,9 +109,10 @@ struct LabOptions {
     bool modLibCache = true;
     // V1-rc9: tour_matrix = key:v1,v2; key:v1,v2 -- the Performance Tour measures the heavy zones once per value
     // (perf_tour.hpp, parse_matrix), switching the keys at run time. Empty: the plain tour.
-    // renut.8: by default the tour measures Balanced (its baseline) against Performance, and the skeleton LOD on
-    // against off, in the heavy zones, all at GPU 384 (tour_gpu) -- Alex's target: stock CPU, GPU 384, 720p, Twilit.
-    std::string tourMatrix = "preset:balanced,performance; anim_lod:1,0";
+    // 1.3.0: the mods' graphics in the command stream against waiting for the FIFO thread, and the two other changes to
+    // the game thread, in the heavy zones, all at GPU 384 (tour_gpu). Before (1.2.x): "preset:balanced,performance;
+    // anim_lod:1,0". The lab builds also measured interp_replay:off,verify, which stutters on purpose.
+    std::string tourMatrix = "mod_gfx_sync:ordered,always; dl_ref:1,0; malloc_cache:1,0";
     // v1.1-perf-lab: tour_zones = extended -- the Performance Tour's four zones, then Castle Town, South Faron Woods,
     // Kakariko, Zora's Domain, Lake Hylia and the Forest Temple (perf_tour.cpp). standard: the four.
     bool tourExtended = false;
@@ -141,6 +142,21 @@ struct LabOptions {
     bool mallocDirect = true;
     bool rwlockQuiet = true;
     bool fifoQuiet = true;
+    // 1.2.2: mod_gfx_sync = ordered | always -- the mods' gfx service puts its calls into the GX command stream
+    // instead of draining the FIFO before each (33 drains a frame with Twilit Essentials; mods/svc/gfx.cpp).
+    // deko3d only. always = as before. Can change while the game runs.
+    bool modGfxOrdered = true;
+    // 1.2.2: dl_ref -- a model's display lists go into the command stream by address (Aurora's fifo.cpp, write_dl_ref);
+    // malloc_cache -- small blocks the game thread frees are handed out again without newlib's lock
+    // (platforms/switch/source/small_block_cache.hpp). On; 0 = as before. Both can change while the game runs.
+    bool dlRef = true;
+    bool mallocCache = true;
+    // 1.2.2: sha256_hw -- SHA-256 with the CPU's instructions (hash.hpp): the mod packages' hash at boot. On; 0 = picosha2.
+    bool sha256Hw = true;
+    // 1.2.2: interp_replay = off | probe | verify -- measures the replay of the last tick's packet on interpolated frames
+    // (Aurora's lib/gx/replay_probe.hpp), in the log every 30 s. probe changes nothing drawn; verify also checks the
+    // blend against the game's own interpolation, and the picture judders while it is on. Runtime.
+    unsigned interpReplay = 0;
     // V1-rc8: the cores the game's OS threads may run on (OSThread.cpp pins them to core 1, the FIFO worker's
     // core). logic_core = 0 | 1 | 0,1 | 0,2 ... (0 here = keep core 1). swap_interval = 1 | 2 (0 = leave it).
     unsigned logicCoreMask = 0;

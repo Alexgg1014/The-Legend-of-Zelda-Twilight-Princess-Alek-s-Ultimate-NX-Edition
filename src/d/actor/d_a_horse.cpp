@@ -3322,7 +3322,8 @@ DUSK_NOINLINE void daHorse_c::setLashCnt() {
         if (checkStateFlg0(FLG0_PLAYER_BACK_RIDE_LASH) || m_lashCnt > 0) {
             mDoAud_seStart(Z2SE_WHIP_HORSE, NULL, 0, 0);
 
-            if (!checkStateFlg0(FLG0_PLAYER_BACK_RIDE_LASH)) {
+            if (!checkStateFlg0(FLG0_PLAYER_BACK_RIDE_LASH)
+                    IF_DUSK(&& !dusk::getSettings().game.infiniteEponaStamina)) {
                 m_lashCnt--;
                 if (m_lashCnt == 0) {
                     m_lashRecoverTime = m_hio->m.full_spur_recovery_time;

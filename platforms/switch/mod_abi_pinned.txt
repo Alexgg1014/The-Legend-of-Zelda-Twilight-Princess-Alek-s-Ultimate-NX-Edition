@@ -121,3 +121,6 @@ pthread_mutex_trylock
 # _getpid_r/_kill_r, which set ENOSYS and return -1, so a mod's kill(getpid(), sig) is a harmless failed call.
 getpid
 kill
+# 1.2.3: Twilit Essentials 4.0.0 (catalog 2026-12-23). devkitA64's returns 0 ("not known"), and with fewer than 3 the
+# mod starts no worker threads and does the work on the game's thread, as 3.3.9 did.
+_ZNSt6thread20hardware_concurrencyEv

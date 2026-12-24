@@ -786,10 +786,7 @@ bool make_plan(const Config& config, Net& net, Progress& progress, Plan& plan, s
 // Feeds a run of the archive (in order) and writes the entries it was given as they go by.
 class Streamer {
 public:
-    struct Job {
-        const ZipEntry* entry;
-        std::string name;
-    };
+    using Job = ExtractJob;
     using Done = std::function<void(const Job&)>;
 
     Streamer(const fs::path& root, std::vector<Job> jobs, std::uint64_t start, Done done)
@@ -981,6 +978,61 @@ std::uint64_t free_bytes(const Config& config) {
 
 }  // namespace
 
+bool extract_entries(Source& source, const ZipIndex& index, std::vector<ExtractJob> jobs, const fs::path& root,
+                     const ExtractOptions& options, std::string& error) {
+    // Where each entry's bytes end: the next entry's header (or the directory).
+    std::vector<std::uint64_t> starts;
+    for (const ZipEntry& e : index.entries) starts.push_back(e.localOffset);
+    starts.push_back(index.centralOffset);
+    std::sort(starts.begin(), starts.end());
+    auto span_end = [&](const ZipEntry& e) {
+        const auto it = std::upper_bound(starts.begin(), starts.end(), e.localOffset);
+        return it == starts.end() ? index.centralOffset : *it;
+    };
+    std::sort(jobs.begin(), jobs.end(),
+              [](const auto& a, const auto& b) { return a.entry->localOffset < b.entry->localOffset; });
+    // Runs of jobs whose bytes are close enough to read in one pass.
+    std::size_t i = 0;
+    while (i < jobs.size()) {
+        std::size_t j = i + 1;
+        std::uint64_t runEnd = span_end(*jobs[i].entry);
+        while (j < jobs.size() && jobs[j].entry->localOffset <= runEnd + options.gapBytes) {
+            runEnd = std::max(runEnd, span_end(*jobs[j].entry));
+            ++j;
+        }
+        const std::uint64_t runStart = jobs[i].entry->localOffset;
+        std::vector<ExtractJob> runJobs(jobs.begin() + static_cast<std::ptrdiff_t>(i),
+                                        jobs.begin() + static_cast<std::ptrdiff_t>(j));
+        // On the heap: tinfl's state and window are ~45 KB, too much for a worker's stack on Switch.
+        auto streamer = std::make_unique<Streamer>(root, std::move(runJobs), runStart, [&](const ExtractJob& job) {
+            if (options.done) options.done(job);
+        });
+        std::string chunk;
+        for (std::uint64_t at = runStart; at < runEnd && !streamer->finished();) {
+            if (options.canceled && options.canceled()) {
+                error = "canceled";
+                return false;
+            }
+            const std::size_t want =
+                static_cast<std::size_t>(std::min<std::uint64_t>(options.chunkBytes, runEnd - at));
+            if (options.beforeRead) options.beforeRead();
+            if (!source.read(at, want, chunk, error) ||
+                !streamer->feed(reinterpret_cast<const std::uint8_t*>(chunk.data()), chunk.size(), error))
+            {
+                return false;
+            }
+            at += want;
+            if (options.read) options.read(want);
+        }
+        if (!streamer->finished()) {
+            error = "the pack ended early";
+            return false;
+        }
+        i = j;
+    }
+    return true;
+}
+
 Check check(const Config& config, Net& net, Progress& progress) {
     Check result;
     Plan plan;
@@ -1056,69 +1108,34 @@ Outcome install(const Config& config, Net& net, Progress& progress) {
     std::uint32_t sinceSave = 0;
 
     for (std::size_t s = 0; s < plan.sources.size(); ++s) {
-        // Where each entry's bytes end: the next entry's header (or the directory).
-        std::vector<std::uint64_t> starts;
-        for (const ZipEntry& e : plan.indexes[s].entries) starts.push_back(e.localOffset);
-        starts.push_back(plan.indexes[s].centralOffset);
-        std::sort(starts.begin(), starts.end());
-        auto span_end = [&](const ZipEntry& e) {
-            return *std::upper_bound(starts.begin(), starts.end(), e.localOffset);
-        };
-        std::vector<Streamer::Job> jobs;
+        std::vector<ExtractJob> jobs;
         for (const std::string& name : plan.todo) {
             const Want& want = plan.wanted[name];
             if (want.source == s) jobs.push_back({want.entry, name});
         }
-        std::sort(jobs.begin(), jobs.end(),
-                  [](const auto& a, const auto& b) { return a.entry->localOffset < b.entry->localOffset; });
-        // Runs of jobs whose bytes are close enough to read in one pass.
-        std::size_t i = 0;
-        while (i < jobs.size()) {
-            std::size_t j = i + 1;
-            std::uint64_t runEnd = span_end(*jobs[i].entry);
-            while (j < jobs.size() && jobs[j].entry->localOffset <= runEnd + config.gapBytes) {
-                runEnd = std::max(runEnd, span_end(*jobs[j].entry));
-                ++j;
-            }
-            const std::uint64_t runStart = jobs[i].entry->localOffset;
-            std::vector<Streamer::Job> runJobs(jobs.begin() + static_cast<std::ptrdiff_t>(i),
-                                               jobs.begin() + static_cast<std::ptrdiff_t>(j));
-            // On the heap: tinfl's state and window are ~45 KB, too much for a worker's stack on Switch.
-            auto streamerOwner = std::make_unique<Streamer>(config.installDir, runJobs, runStart, [&](const Streamer::Job& job) {
-                manifest.files[job.name] = {job.entry->crc, job.entry->size};
-                ++result.written;
-                ++progress.doneFiles;
-                if (++sinceSave >= 64) {
-                    save_manifest(config.manifestPath, manifest);
-                    sinceSave = 0;
-                }
-            });
-            Streamer& streamer = *streamerOwner;
-            std::string chunk;
-            for (std::uint64_t at = runStart; at < runEnd && !streamer.finished();) {
-                if (progress.cancel) {
-                    save_manifest(config.manifestPath, manifest);
-                    result.error = "canceled";
-                    return result;
-                }
-                const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(config.chunkBytes, runEnd - at));
-                progress.set_status("Downloading " + plan.release.versionText);
-                if (!plan.sources[s]->read(at, want, chunk, result.error) ||
-                    !streamer.feed(reinterpret_cast<const std::uint8_t*>(chunk.data()), chunk.size(), result.error))
-                {
-                    save_manifest(config.manifestPath, manifest);
-                    return result;
-                }
-                at += want;
-                result.downloadedBytes += want;
-                progress.doneBytes += want;
-            }
-            if (!streamer.finished()) {
+        ExtractOptions options;
+        options.chunkBytes = config.chunkBytes;
+        options.gapBytes = config.gapBytes;
+        options.canceled = [&] { return progress.cancel.load(); };
+        options.beforeRead = [&] { progress.set_status("Downloading " + plan.release.versionText); };
+        options.read = [&](std::size_t bytes) {
+            result.downloadedBytes += bytes;
+            progress.doneBytes += bytes;
+        };
+        options.done = [&](const ExtractJob& job) {
+            manifest.files[job.name] = {job.entry->crc, job.entry->size};
+            ++result.written;
+            ++progress.doneFiles;
+            if (++sinceSave >= 64) {
                 save_manifest(config.manifestPath, manifest);
-                result.error = "the pack ended early";
-                return result;
+                sinceSave = 0;
             }
-            i = j;
+        };
+        if (!extract_entries(*plan.sources[s], plan.indexes[s], std::move(jobs), config.installDir, options,
+                             result.error))
+        {
+            save_manifest(config.manifestPath, manifest);
+            return result;
         }
     }
     manifest.version = plan.release.versionText;

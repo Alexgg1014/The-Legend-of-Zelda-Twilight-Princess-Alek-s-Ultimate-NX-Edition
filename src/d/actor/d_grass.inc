@@ -867,6 +867,7 @@ void dGrass_packet_c::draw() {
         GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
 
         // buckets: (kusa05 vs tengusa) x (standing vs cut)
+        const bool noDistanceCull = dusk::getSettings().game.noActorDistanceCull;
         bool hasRegrowing = false;
         for (int bucket = 0; bucket < 4; bucket++) {
             const bool kusaTex = bucket < 2;
@@ -877,7 +878,7 @@ void dGrass_packet_c::draw() {
             bool open = false;
             u32 emitted = 0;
             for (dGrass_data_c* blade = first; blade != NULL; blade = blade->mp_next) {
-                if (cLib_checkBit<u8>(blade->field_0x01, 2)) {
+                if (!noDistanceCull && cLib_checkBit<u8>(blade->field_0x01, 2)) {
                     continue;  // clipped
                 }
                 if (blade->field_0x02 < -1) {
@@ -932,7 +933,7 @@ void dGrass_packet_c::draw() {
         if (hasRegrowing) {
             GXSetVtxDescv(l_vtxDescList);
             for (dGrass_data_c* blade = first; blade != NULL; blade = blade->mp_next) {
-                if (blade->field_0x02 >= -1 || cLib_checkBit<u8>(blade->field_0x01, 2)) {
+                if (blade->field_0x02 >= -1 || (!noDistanceCull && cLib_checkBit<u8>(blade->field_0x01, 2))) {
                     continue;
                 }
 

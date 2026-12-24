@@ -10,6 +10,9 @@
 #include "JSystem/JUtility/JUTConsole.h"
 #include "JSystem/JUtility/JUTException.h"
 #include <cstdlib>
+#if TARGET_PC
+#include <aurora/tuning.h>
+#endif
 
 JKRExpHeap* JKRExpHeap::createRoot(int maxHeaps, bool errorFlag) {
     JKRExpHeap* heap = NULL;
@@ -497,6 +500,9 @@ static void dummy() {
 void JKRExpHeap::do_freeAll() {
     lock();
     JKRHeap::callAllDisposer();
+#if TARGET_PC
+    aurora_gx_release_memory(mStart, mSize);  // aleks2 (1.2.2, dl_ref)
+#endif
     mHeadFreeList = (CMemBlock*)mStart;
     mTailFreeList = mHeadFreeList;
     mHeadFreeList->initiate(NULL, NULL, mSize - sizeof(CMemBlock), 0, 0);
@@ -1073,6 +1079,9 @@ JKRExpHeap::CMemBlock* JKRExpHeap::CMemBlock::allocBack(u32 size1, u8 groupId1, 
 }
 
 int JKRExpHeap::CMemBlock::free(JKRExpHeap* heap) {
+#if TARGET_PC
+    aurora_gx_release_memory(getContent(), size);  // aleks2 (1.2.2, dl_ref)
+#endif
     heap->removeUsedBlock(this);
     heap->recycleFreeBlock(this);
     return 0;

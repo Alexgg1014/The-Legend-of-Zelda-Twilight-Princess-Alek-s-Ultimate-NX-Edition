@@ -8,6 +8,7 @@
 
 #if TARGET_PC
 #include <aurora/dl.hpp>
+#include <aurora/tuning.h>
 #include <tracy/Tracy.hpp>
 
 namespace {
@@ -173,6 +174,16 @@ J3DShapeDraw::J3DShapeDraw(
 
 void J3DShapeDraw::draw() const {
     ZoneScoped;
+#if TARGET_PC
+    // aleks2 (1.2.2, dl_ref): the shape's own copy (set_display_list_copy, addTexMtxIndexInDL) is not written again and
+    // lives in a JKRHeap, which waits for the FIFO worker before it reuses the memory.
+    // Anywhere else (a list a mod put there) nothing would wait: those are copied.
+    if (JKRHeap* root = JKRHeap::getRootHeap();
+        root != nullptr && mDisplayList >= root->getStartAddr() && mDisplayList < root->getEndAddr())
+    {
+        aurora_gx_mark_display_list(mDisplayList);
+    }
+#endif
     GXCallDisplayList(mDisplayList, mDisplayListSize);
 }
 

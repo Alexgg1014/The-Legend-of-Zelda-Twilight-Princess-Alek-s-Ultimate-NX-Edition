@@ -7,6 +7,9 @@
 #include "global.h"
 #include <stdint.h>
 #include <cstdlib>
+#if TARGET_PC
+#include <aurora/tuning.h>
+#endif
 
 JKRSolidHeap* JKRSolidHeap::create(u32 size, JKRHeap* heap, bool useErrorHandler) {
     if (!heap) {
@@ -166,6 +169,9 @@ void JKRSolidHeap::do_freeAll(void) {
     lock();
 
     this->JKRHeap::callAllDisposer();
+#if TARGET_PC
+    aurora_gx_release_memory(mStart, mSize);  // aleks2 (1.2.2, dl_ref)
+#endif
     mFreeSize = mSize;
     mSolidHead = (u8*)mStart;
     mSolidTail = (u8*)mEnd;
@@ -183,6 +189,9 @@ void JKRSolidHeap::do_freeTail(void) {
 
     if (mSolidTail != mEnd) {
         dispose(mSolidTail, mEnd);
+#if TARGET_PC
+        aurora_gx_release_memory(mSolidTail, mEnd - mSolidTail);  // aleks2 (1.2.2, dl_ref)
+#endif
     }
 #if DEBUG
     if (mDebugFill) {

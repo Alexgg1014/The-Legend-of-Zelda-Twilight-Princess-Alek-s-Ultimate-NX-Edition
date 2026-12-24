@@ -131,7 +131,7 @@ static void test_options() {
     {
         const auto d = parse_lab_options("");
         CHECK(d.tourHeavy && d.tourGpuLevel == 1 && d.animLod && d.preset == -1);
-        CHECK(d.tourMatrix == "preset:balanced,performance; anim_lod:1,0");
+        CHECK(d.tourMatrix == "mod_gfx_sync:ordered,always; dl_ref:1,0; malloc_cache:1,0");
         CHECK(describe(d).find("tour_zones=heavy") != std::string::npos);
         CHECK(describe(d).find("tour_gpu=1 anim_lod=1") != std::string::npos);
         CHECK(!parse_lab_options("tour_zones = standard\n").tourHeavy);
@@ -150,6 +150,23 @@ static void test_options() {
         CHECK(o.mallocDirect && o.rwlockQuiet && o.fifoQuiet && o.unknown.empty());
         CHECK(describe(o).find("malloc_direct=1 rwlock_quiet=1 fifo_quiet=1") != std::string::npos);
         CHECK(!parse_lab_options("fifo_quiet = maybe\n").unknown.empty());
+        // 1.2.2: dl_ref, malloc_cache, sha256_hw
+        CHECK(d.dlRef && d.mallocCache && d.sha256Hw);
+        CHECK(describe(d).find("dl_ref=1 malloc_cache=1 sha256_hw=1") != std::string::npos);
+        const auto none = parse_lab_options("dl_ref = 0\nmalloc_cache = off\nsha256_hw = 0\n");
+        CHECK(none.unknown.empty() && !none.dlRef && !none.mallocCache && !none.sha256Hw);
+        // 1.2.2: mod_gfx_sync
+        CHECK(d.modGfxOrdered && describe(d).find("mod_gfx_sync=ordered") != std::string::npos);
+        const auto always = parse_lab_options("mod_gfx_sync = always\n");
+        CHECK(!always.modGfxOrdered && always.unknown.empty());
+        CHECK(describe(always).find("mod_gfx_sync=always") != std::string::npos);
+        CHECK(parse_lab_options("mod_gfx_sync = ordered\n").modGfxOrdered);
+        CHECK(!parse_lab_options("mod_gfx_sync = 1\n").unknown.empty());
+        // 1.2.2: interp_replay
+        CHECK(d.interpReplay == 0 && describe(d).find("interp_replay=off") != std::string::npos);
+        CHECK(parse_lab_options("interp_replay = probe\n").interpReplay == 1);
+        CHECK(describe(parse_lab_options("interp_replay = verify\n")).find("interp_replay=verify") != std::string::npos);
+        CHECK(!parse_lab_options("interp_replay = on\n").unknown.empty());  // not built: nothing draws from a replay yet
     // 720p60 step 1: end_frame_mode = sync | double | async; step 6: async by default.
     CHECK(d.endFrameMode == 2);
     CHECK(parse_lab_options("end_frame_mode = double\n").endFrameMode == 1);

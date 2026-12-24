@@ -1508,7 +1508,7 @@ bool dCamera_c::SetTrimTypeForce(s32 param_0) {
     return 1;
 }
 
-void dCamera_c::CalcTrimSize() {
+DUSK_NOINLINE void dCamera_c::CalcTrimSize() {  // aleks2 (1.3.0): a catalog hook target (dark_argorok), inlined by the PGO build
     if (mCurState != 2) {
         switch (mTrimSize) {
         case 0:
@@ -7519,7 +7519,7 @@ static ImVec2 sFlyCamLastMousePos = {-1.f, -1.f};
 static constexpr f32 TOUCH_CAMERA_CSTICK_EXIT_THRESHOLD = 0.05f;
 static bool sTouchFreeCameraActive = false;
 
-bool dCamera_c::isAimActive() {
+DUSK_NOINLINE bool dCamera_c::isAimActive() {  // aleks2 (1.3.0): a catalog hook target (twilit_essentials 4.0), inlined by the PGO build
     auto* link = daAlink_getAlinkActorClass();
     return link != nullptr && link->checkAimInputContext() &&
            dComIfGp_checkCameraAttentionStatus(link->field_0x317c, 0x10);

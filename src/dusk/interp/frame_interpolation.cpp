@@ -5,13 +5,13 @@
 #include "dusk/game_clock.h"
 #include "dusk/interp/lerp.h"
 #include "dusk/interp/material.h"
+#include "dusk/interp/mtx_table.hpp"
 #include "dusk/interp/particle.h"
 #include "dusk/interp/samples.h"
 #include "dusk/interp/vertex.h"
 
 #include "mtx.h"
 
-#include <absl/container/flat_hash_map.h>
 #include <algorithm>
 #include <vector>
 
@@ -26,10 +26,6 @@ void clear_weather_samples();
 
 namespace {
 
-struct Recording {
-    absl::flat_hash_map<uintptr_t, Mtx> matrix_values;
-};
-
 bool s_recording = false;
 bool s_replacementsActive = false;
 bool s_syncPresentation = false;
@@ -38,62 +34,22 @@ float s_step = 0.0f;
 uint64_t s_simTickSeq = 0;
 uint64_t s_observedPresentationEpoch = 0;
 
-Recording s_currentRecording;
-Recording s_previousRecording;
-
-absl::flat_hash_map<uintptr_t, Mtx> g_replacements;
-// v1.1-perf-lab: the replacements' keys only change when a recording does. Between two sim ticks every presentation
-// rewrote the same keys into a map cleared first, and absl frees a large table on clear(): it grew back from nothing
-// every presented frame (~5 % of the game thread in Boldiatti's stack profile, Castle Town West). Same generation:
-// the values are rewritten in place.
-uint64_t s_recordingGen = 1;
-uint64_t s_replacementsGen = 0;
+// aleks2 (1.2.2): last tick's matrices, this tick's and their blend (mtx_table.hpp).
+dusk::interp::MtxTable s_matrices;
 
 int s_presentationDepth = 0;
 bool s_cameraPresentationActive = false;
 
-const Mtx* resolve_replacement(const Mtx* source, Mtx* scratch) {
-    if (!s_replacementsActive || source == nullptr || dusk::interp::presentation_sync_active()) {
-        return source;
-    }
-
-    auto it = g_replacements.find(reinterpret_cast<uintptr_t>(source));
-    if (it == g_replacements.end()) {
-        return source;
-    }
-
-    MTXCopy(it->second, *scratch);
-    return scratch;
-}
-
-bool has_recording_data(const Recording& recording) {
-    return !recording.matrix_values.empty();
-}
-
-void clear_replacements() {
-    g_replacements.clear();
-    s_replacementsGen = 0;
-}
-
 void interpolate_replacements() {
     s_replacementsActive = dusk::interp::is_enabled() && !s_recording && !s_syncPresentation &&
-                           has_recording_data(s_currentRecording);
+                           s_matrices.has_recording();
     if (!s_replacementsActive) {
-        clear_replacements();
+        s_matrices.drop_blends();
         return;
     }
-    if (s_replacementsGen != s_recordingGen) {
-        clear_replacements();
-        g_replacements.reserve(s_previousRecording.matrix_values.size());
-        s_replacementsGen = s_recordingGen;
-    }
-    for (auto const& old : s_previousRecording.matrix_values) {
-        if (auto it = s_currentRecording.matrix_values.find(old.first);
-            it != s_currentRecording.matrix_values.end())
-        {
-            dusk::interp::lerp(g_replacements[old.first], old.second, it->second, s_step);
-        }
-    }
+    s_matrices.blend([step = s_step](Mtx& out, const Mtx& last, const Mtx& current) {
+        dusk::interp::lerp(out, last, current, step);
+    });
 }
 
 struct InterpolationCallBackWork {
@@ -120,10 +76,7 @@ void clear_interpolation_history() {
     s_recording = false;
     s_replacementsActive = false;
     s_syncPresentation = false;
-    s_previousRecording = {};
-    s_currentRecording = {};
-    ++s_recordingGen;
-    clear_replacements();
+    s_matrices.clear();
     clear_callbacks();
     dusk::interp::camera_invalidate_snapshots();
     dusk::interp::clear_owned_samples();
@@ -189,14 +142,9 @@ void begin_record() {
     }
 
     s_syncPresentation = false;
-    s_previousRecording = std::move(s_currentRecording);
-    s_currentRecording = {};
-    // v1.1-perf-lab: about as many matrices as last tick; one allocation instead of growing through every size.
-    s_currentRecording.matrix_values.reserve(s_previousRecording.matrix_values.size());
-    ++s_recordingGen;
+    s_matrices.begin_tick();
     s_recording = true;
     s_replacementsActive = false;
-    clear_replacements();
     camera_on_begin_record();
 }
 
@@ -227,8 +175,7 @@ void record_final_mtx(Mtx m, const void* key) {
         return;
     }
 
-    auto& it = s_currentRecording.matrix_values[reinterpret_cast<uintptr_t>(key)];
-    MTXCopy(m, it);
+    s_matrices.record(reinterpret_cast<uintptr_t>(key), *reinterpret_cast<const Mtx*>(m));
 }
 
 void record_final_mtx(Mtx m) {
@@ -236,10 +183,7 @@ void record_final_mtx(Mtx m) {
 }
 
 void forget_mtx(const void* key) {
-    const auto address = reinterpret_cast<uintptr_t>(key);
-    s_previousRecording.matrix_values.erase(address);
-    s_currentRecording.matrix_values.erase(address);
-    g_replacements.erase(address);
+    s_matrices.forget(reinterpret_cast<uintptr_t>(key));
 }
 
 bool lookup_replacement(const void* key, Mtx out) {
@@ -247,12 +191,12 @@ bool lookup_replacement(const void* key, Mtx out) {
         return false;
     }
 
-    auto it = g_replacements.find(reinterpret_cast<uintptr_t>(key));
-    if (it == g_replacements.end()) {
+    const Mtx* blended = s_matrices.blended(reinterpret_cast<uintptr_t>(key));
+    if (blended == nullptr) {
         return false;
     }
 
-    MTXCopy(it->second, out);
+    MTXCopy(*blended, out);
     return true;
 }
 
@@ -261,17 +205,14 @@ bool lookup_concat_replacement(const void* lhs, const void* rhs, Mtx out) {
         return false;
     }
 
-    Mtx lhs_scratch;
-    Mtx rhs_scratch;
-    const Mtx* resolved_lhs = resolve_replacement(reinterpret_cast<const Mtx*>(lhs), &lhs_scratch);
-    const Mtx* resolved_rhs = resolve_replacement(reinterpret_cast<const Mtx*>(rhs), &rhs_scratch);
-    if (resolved_lhs == reinterpret_cast<const Mtx*>(lhs) &&
-        resolved_rhs == reinterpret_cast<const Mtx*>(rhs))
-    {
+    const Mtx* blended_lhs = s_matrices.blended(reinterpret_cast<uintptr_t>(lhs));
+    const Mtx* blended_rhs = s_matrices.blended(reinterpret_cast<uintptr_t>(rhs));
+    if (blended_lhs == nullptr && blended_rhs == nullptr) {
         return false;
     }
 
-    MTXConcat(*resolved_lhs, *resolved_rhs, out);
+    MTXConcat(blended_lhs != nullptr ? *blended_lhs : *static_cast<const Mtx*>(lhs),
+              blended_rhs != nullptr ? *blended_rhs : *static_cast<const Mtx*>(rhs), out);
     return true;
 }
 

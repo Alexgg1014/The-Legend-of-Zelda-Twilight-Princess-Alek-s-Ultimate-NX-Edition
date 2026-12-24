@@ -20,6 +20,8 @@
 #include <cerrno>
 #include <cstddef>
 
+#include "small_block_cache.hpp"
+
 extern "C" {
 void* __real_malloc(size_t size);
 int __real_pthread_rwlock_unlock(pthread_rwlock_t* rwlock);
@@ -30,7 +32,44 @@ void* _malloc_r(struct _reent* reent, size_t size);
 std::atomic<bool> g_aleks2MallocDirect{true};
 std::atomic<bool> g_aleks2RwlockQuiet{true};
 
+// 1.2.2: malloc_cache (small_block_cache.hpp), for the one thread that called aleks2_malloc_cache_thread: the game's.
+// Constant-initialized: malloc runs before any constructor.
+std::atomic<bool> g_aleks2MallocCache{true};
+static constinit std::atomic<const void*> s_cacheThread{nullptr};
+static constinit SmallBlockCache s_blocks;
+
+static inline const void* thread_pointer() {
+    const void* tls;
+    __asm__("mrs %0, tpidrro_el0" : "=r"(tls));
+    return tls;
+}
+
+static inline bool cached_thread() {
+    return thread_pointer() == s_cacheThread.load(std::memory_order_relaxed) &&
+           g_aleks2MallocCache.load(std::memory_order_relaxed);
+}
+
+// The first caller's thread, for good: the cache is never shared, so it cannot move to another one.
+void aleks2_malloc_cache_thread() {
+    const void* none = nullptr;
+    s_cacheThread.compare_exchange_strong(none, thread_pointer());
+}
+
+void __real_free(void* ptr);
+
+void __wrap_free(void* ptr) {
+    if (ptr == nullptr || (cached_thread() && s_blocks.keep(ptr))) {
+        return;
+    }
+    __real_free(ptr);
+}
+
 void* __wrap_malloc(size_t size) {
+    if (cached_thread()) {
+        if (void* block = s_blocks.take(size)) {
+            return block;
+        }
+    }
     if (g_aleks2MallocDirect.load(std::memory_order_relaxed)) {
         return _malloc_r(_REENT, size);
     }

@@ -58,6 +58,8 @@ COMPONENTS = [
     ("libnx", "ISC", [("root", "platforms/switch/licenses/libnx-LICENSE.md")], None),
     ("HarfBuzz", "Old MIT", [("root", "platforms/switch/licenses/harfbuzz-COPYING")], None),
     ("Expat", "MIT", [("root", "platforms/switch/licenses/expat-COPYING")], None),
+    ("libarchive 3.8.12 (its rar and 7z readers)", "BSD-2-Clause; its BLAKE2 files, CC0-1.0",
+     [("root", "platforms/switch/third_party/libarchive/COPYING")], None),
     ("liblzma (XZ Utils)", "0BSD", [("root", "platforms/switch/licenses/xz-COPYING.0BSD")], None),
     ("SPIRV-Tools (in Dawn)", "Apache-2.0", [("deps", "dawn-src/third_party/spirv-tools/src/LICENSE")], None),
     ("PartitionAlloc (Chromium, in Dawn)", "BSD-3-Clause (text as for Dawn above)", None,

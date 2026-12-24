@@ -1,6 +1,7 @@
 // aleks2 (hd-pack-lab): see hd_pack.hpp.
 #include "dusk/hd_pack/hd_pack.hpp"
 
+#include "dusk/hd_pack/borealis_net.hpp"
 #include "dusk/hd_pack/hd_pack_core.hpp"
 #include "dusk/logging.h"
 #include "dusk/main.h"
@@ -20,59 +21,6 @@ namespace dusk::hd_pack {
 namespace {
 
 namespace fs = std::filesystem;
-
-class BorealisNet final : public Net {
-public:
-    explicit BorealisNet(Progress& progress) : m_progress(progress) {}
-    bool get(const std::string& url, std::size_t maxBytes, std::string& body, std::string& error) override {
-        return run(borealis::http::Method::Get, url, {}, maxBytes, body, error);
-    }
-    bool post(const std::string& url, const std::string& payload, std::size_t maxBytes, std::string& body,
-              std::string& error) override {
-        return run(borealis::http::Method::Post, url, payload, maxBytes, body, error);
-    }
-
-private:
-    bool run(borealis::http::Method method, const std::string& url, const std::string& payload, std::size_t maxBytes,
-             std::string& body, std::string& error) {
-        borealis::http::Request request;
-        request.method = method;
-        request.url = url;
-        request.body = payload;
-        if (method == borealis::http::Method::Post) {
-            request.headers.push_back({"Content-Type", "application/json"});
-        }
-        request.connectTimeout = std::chrono::milliseconds{15000};
-        request.idleTimeout = std::chrono::milliseconds{30000};
-        request.maxBodyBytes = maxBytes;
-        auto task = borealis::http::start(std::move(request));
-        while (!task.ready()) {
-            if (m_progress.cancel) {
-                task.cancel();
-                error = "canceled";
-                return false;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds{5});
-        }
-        auto result = task.try_take();
-        if (!result) {
-            error = "no reply";
-            return false;
-        }
-        if (result->error != borealis::http::Error::None) {
-            error = result->message.empty() ? "network error" : result->message;
-            return false;
-        }
-        const int status = result->response.statusCode;
-        if (status != 200 && status != 206) {
-            error = fmt::format("HTTP {}", status);
-            return false;
-        }
-        body = std::move(result->response.body);
-        return true;
-    }
-    Progress& m_progress;
-};
 
 std::mutex s_mutex;
 State s_state = State::Idle;
@@ -150,7 +98,7 @@ void start(bool doInstall) {
     }
     Progress* progress = s_progress.get();
     s_worker = std::thread([doInstall, progress] {
-        BorealisNet net(*progress);
+        BorealisNet net(progress->cancel);
         const Config cfg = config();
         if (!doInstall) {
             const Check c = check(cfg, net, *progress);

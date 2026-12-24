@@ -52,7 +52,21 @@ namespace {
 constexpr size_t kCpuSlots = 32;
 CpuProfileEntry s_cpu[kCpuSlots];
 size_t s_cpuCount = 0;
+#ifdef __SWITCH__
+// aleks2 (1.2.2): the thread's TLS address, one instruction; std::this_thread::get_id() is two calls, made twice per
+// hooked call (4000-7000 a frame with Twilit Essentials).
+const void* s_cpuThread = nullptr;
+inline const void* this_thread() {
+    const void* tls;
+    __asm__("mrs %0, tpidrro_el0" : "=r"(tls));
+    return tls;
+}
+#else
 std::thread::id s_cpuThread;
+std::thread::id this_thread() {
+    return std::this_thread::get_id();
+}
+#endif
 
 // V1-rc9: one hooked call in kSampleEvery is timed (on the game thread only) and counted kSampleEvery times: the
 // rc8 dispatcher read the clock twice per callback on every call, ~258 hooked functions with Twilit Essentials.
@@ -94,15 +108,15 @@ struct ScopedModCpu {
 }  // namespace
 
 void cpu_profile_set_thread() {
-    s_cpuThread = std::this_thread::get_id();
+    s_cpuThread = this_thread();
 }
 
 bool on_profiled_thread() {
-    return std::this_thread::get_id() == s_cpuThread;
+    return this_thread() == s_cpuThread;
 }
 
 void cpu_profile_add(const void* modContext, uint64_t nanoseconds) {
-    if (modContext == nullptr || std::this_thread::get_id() != s_cpuThread) {
+    if (modContext == nullptr || this_thread() != s_cpuThread) {
         return;
     }
     for (size_t i = 0; i < s_cpuCount; ++i) {
@@ -211,7 +225,10 @@ struct SlotCacheEntry {
     struct HookSlot* slot = nullptr;
     uint32_t gen = 0;
 };
-constexpr size_t kSlotCacheSize = 512;
+// 1.2.2: 2048 entries and a multiplicative hash. With 512, the 200-280 targets a frame calls with Twilit Essentials left
+// about one in four sharing an entry with another, so both went to the registry on every call.
+constexpr unsigned kSlotCacheBits = 11;
+constexpr size_t kSlotCacheSize = size_t{1} << kSlotCacheBits;
 SlotCacheEntry s_slotCache[kSlotCacheSize];
 uint32_t s_registryGen = 1;
 void registry_changed() {
@@ -449,7 +466,11 @@ bool install_backend(
 #endif
 
 #if DUSK_HAS_FUNCHOOK
+    // 1.2.2: how much of a mod's activation is this (Twilit Essentials took 8.6 s for 685 hooks, unexplained so far).
+    static uint64_t s_installNs = 0;
+    const uint64_t installStart = now_ns();
     funchook_t* handle = install_funchook(fnAddr, trampoline, originalStore);
+    s_installNs += now_ns() - installStart;
     if (handle == nullptr) {
         return false;
     }
@@ -464,7 +485,8 @@ bool install_backend(
     // V1-rc6: a trace every 64, so that a crash while installing shows how far it got.
     static uint32_t s_installedCount = 0;
     if (++s_installedCount % 64 == 0) {
-        DuskLog.info("HookSystem: {} hooks installed so far (last at {:p})", s_installedCount, fnAddr);
+        DuskLog.info("HookSystem: {} hooks installed so far (last at {:p}), {:.2f} s in installing them",
+            s_installedCount, fnAddr, static_cast<double>(s_installNs) / 1e9);
     }
     return true;
 #else
@@ -780,7 +802,7 @@ HookSlot* find_slot(void* fnAddr, bool gameThread) {
     const auto raw = reinterpret_cast<uintptr_t>(fnAddr);
     SlotCacheEntry* entry = nullptr;
     if (gameThread && g_duskHookFast) {
-        entry = &s_slotCache[((raw >> 2) ^ (raw >> 11)) & (kSlotCacheSize - 1)];
+        entry = &s_slotCache[(static_cast<uint64_t>(raw) * 0x9E3779B97F4A7C15ull) >> (64 - kSlotCacheBits)];
         if (entry->key == raw && entry->gen == s_registryGen) {
             if (!g_duskHookVerify) {
                 return entry->slot;

@@ -49,6 +49,15 @@ void timed_sync(GfxSyncKind kind) {
 }
 #define OH_FUCK_SYNC_AT(kind) timed_sync(GfxSyncKind::kind);
 
+// aleks2 (1.2.2): with the ordered path (perf-lab mod_gfx_sync = ordered, deko3d only; Aurora's lib/gfx/ordered.hpp) a
+// stage hook, a layout query, streamed data, a draw and a compute pass no longer wait: they go into the command
+// stream. resolve_pass, create_pass and the present targets give back or need the recorder itself, so they still do.
+std::atomic<uint64_t> s_orderedCalls[kGfxSyncKinds];
+
+void count_ordered(GfxSyncKind kind) {
+    s_orderedCalls[static_cast<size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
+}
+
 constexpr borealis::Log Log{"dusk::mods::gfx"};
 
 enum class GfxSlotKind : uint8_t {
@@ -644,6 +653,11 @@ ModResult gfx_push_draw(LoadedMod& mod, uint64_t handle, const void* payload, si
         }
         auroraId = slot->auroraDrawId;
     }
+    if (aurora::gfx::push_custom_draw_ordered(auroraId, payload, payloadSize)) {
+        count_ordered(GfxSyncKind::Draw);
+        return MOD_OK;
+    }
+    timed_sync(GfxSyncKind::Draw);
     if (!aurora::gfx::push_custom_draw(auroraId, payload, payloadSize)) {
         return MOD_UNAVAILABLE;
     }
@@ -654,6 +668,32 @@ ModResult gfx_push_stream(
     GfxStreamBuffer buffer, const void* data, size_t size, size_t alignment, GfxRange& outRange) {
     aurora::gfx::Range range;
     const auto* bytes = static_cast<const uint8_t*>(data);
+    bool ordered = false;
+    GfxSyncKind kind = GfxSyncKind::Verts;
+    switch (buffer) {
+    case GfxStreamBuffer::Verts:
+        ordered = aurora::gfx::push_verts_ordered(bytes, size, alignment, range);
+        break;
+    case GfxStreamBuffer::Indices:
+        kind = GfxSyncKind::Indices;
+        ordered = aurora::gfx::push_indices_ordered(bytes, size, alignment, range);
+        break;
+    case GfxStreamBuffer::Uniform:
+        kind = GfxSyncKind::Uniform;
+        ordered = aurora::gfx::push_uniform_ordered(bytes, size, range);
+        break;
+    case GfxStreamBuffer::Storage:
+        kind = GfxSyncKind::Storage;
+        ordered = aurora::gfx::push_storage_ordered(bytes, size, range);
+        break;
+    }
+    if (ordered) {
+        count_ordered(kind);
+        s_streamBytes[static_cast<size_t>(buffer)].fetch_add(size, std::memory_order_relaxed);
+        outRange = GfxRange{.offset = range.offset, .size = range.size};
+        return MOD_OK;
+    }
+    timed_sync(kind);
     switch (buffer) {
     case GfxStreamBuffer::Verts:
         range = aurora::gfx::push_verts(bytes, size, alignment);
@@ -814,6 +854,11 @@ ModResult gfx_push_compute(
         }
         auroraId = slot->auroraTaskId;
     }
+    if (aurora::gfx::push_encoder_task_ordered(auroraId, payload, payloadSize)) {
+        count_ordered(GfxSyncKind::Compute);
+        return MOD_OK;
+    }
+    timed_sync(GfxSyncKind::Compute);
     if (!aurora::gfx::push_encoder_task(auroraId, payload, payloadSize)) {
         return MOD_UNAVAILABLE;
     }
@@ -1014,7 +1059,13 @@ void gfx_run_stage(
         .game_viewport = gameViewport,
     };
 
-    timed_sync(GfxSyncKind::StageBefore);
+    // Ordered: only what GX still holds back is written, so the hook's commands land after it, as with the drain.
+    if (aurora::gfx::ordered_available()) {
+        GXFlush();
+        count_ordered(GfxSyncKind::StageBefore);
+    } else {
+        timed_sync(GfxSyncKind::StageBefore);
+    }
     for (const auto& entry : entries) {
         {
             std::lock_guard lock{s_mutex};
@@ -1026,7 +1077,10 @@ void gfx_run_stage(
             continue;
         }
 
-        const bool wasOffscreen = aurora::gfx::is_offscreen();
+        // Ordered: the state at the point the stream has been written to; else the recorder's, just drained.
+        const bool ordered = aurora::gfx::ordered_available();
+        const bool wasOffscreen =
+            ordered ? aurora::gfx::offscreen_at_write_point() : aurora::gfx::is_offscreen();
         const uint32_t dekoBefore = deko3d_policy::modgfx_failures();  // (per thread: this one's)
         try {
             entry.fn(entry.context, &stageContext, entry.userData);
@@ -1038,6 +1092,13 @@ void gfx_run_stage(
             fail_mod(*entry.owner, MOD_ERROR, "unknown exception in gfx stage callback");
         }
 
+        if (ordered && aurora::gfx::ordered_available() &&
+            aurora::gfx::offscreen_at_write_point() == wasOffscreen)
+        {
+            GXFlush();
+            count_ordered(GfxSyncKind::StageAfter);
+            continue;
+        }
         timed_sync(GfxSyncKind::StageAfter);
         if (aurora::gfx::is_offscreen() != wasOffscreen) {
             aurora::gfx::ResolvedTargets discarded;
@@ -1151,7 +1212,12 @@ ModResult gfx_get_device_info(ModContext* context, GfxDeviceInfo* outInfo) {
 }
 
 ModResult gfx_get_scene_target_layout(ModContext* context, GfxRenderTargetLayout* outLayout) {
-    OH_FUCK_SYNC_AT(SceneLayout)
+    // Ordered: the layout changes on the worker only when a normal buffer someone asked for is added.
+    if (aurora::gfx::ordered_available() && aurora::gfx::scene_layout_settled()) {
+        count_ordered(GfxSyncKind::SceneLayout);
+    } else {
+        timed_sync(GfxSyncKind::SceneLayout);
+    }
 
     if (outLayout == nullptr || outLayout->struct_size < sizeof(GfxRenderTargetLayout) ||
         mod_from_context(context) == nullptr)
@@ -1308,8 +1374,6 @@ ModResult gfx_unregister_draw_type_impl(ModContext* context, GfxDrawTypeHandle h
 
 ModResult gfx_push_draw_impl(
     ModContext* context, GfxDrawTypeHandle handle, const void* payload, size_t payloadSize) {
-    OH_FUCK_SYNC_AT(Draw)
-
     auto* mod = mod_from_context(context);
     if (mod == nullptr || handle == 0 || payloadSize > GFX_INLINE_DRAW_PAYLOAD_SIZE ||
         (payloadSize > 0 && payload == nullptr))
@@ -1333,29 +1397,21 @@ ModResult gfx_push_stream_impl(ModContext* context, GfxStreamBuffer buffer, cons
 
 ModResult gfx_push_verts_impl(
     ModContext* context, const void* data, size_t size, size_t alignment, GfxRange* outRange) {
-    OH_FUCK_SYNC_AT(Verts)
-
     return gfx_push_stream_impl(context, GfxStreamBuffer::Verts, data, size, alignment, outRange);
 }
 
 ModResult gfx_push_indices_impl(
     ModContext* context, const void* data, size_t size, size_t alignment, GfxRange* outRange) {
-    OH_FUCK_SYNC_AT(Indices)
-
     return gfx_push_stream_impl(context, GfxStreamBuffer::Indices, data, size, alignment, outRange);
 }
 
 ModResult gfx_push_uniform_impl(
     ModContext* context, const void* data, size_t size, GfxRange* outRange) {
-    OH_FUCK_SYNC_AT(Uniform)
-
     return gfx_push_stream_impl(context, GfxStreamBuffer::Uniform, data, size, 0, outRange);
 }
 
 ModResult gfx_push_storage_impl(
     ModContext* context, const void* data, size_t size, GfxRange* outRange) {
-    OH_FUCK_SYNC_AT(Storage)
-
     return gfx_push_stream_impl(context, GfxStreamBuffer::Storage, data, size, 0, outRange);
 }
 
@@ -1478,8 +1534,6 @@ ModResult gfx_unregister_compute_type_impl(ModContext* context, GfxComputeTypeHa
 
 ModResult gfx_push_compute_impl(
     ModContext* context, GfxComputeTypeHandle handle, const void* payload, size_t payloadSize) {
-    OH_FUCK_SYNC_AT(Compute)
-
     auto* mod = mod_from_context(context);
     if (mod == nullptr || handle == 0 || payloadSize > GFX_INLINE_DRAW_PAYLOAD_SIZE ||
         (payloadSize > 0 && payload == nullptr))
@@ -1544,11 +1598,20 @@ std::string take_gfx_sync_report() {
         ns += t;
         parts += fmt::format("{}{} {} ({:.1f} ms)", parts.empty() ? "" : ", ", kNames[i], c, t / 1e6);
     }
-    if (calls == 0) return {};
+    uint64_t ordered = 0;
+    std::string orderedParts;
+    for (size_t i = 0; i < kGfxSyncKinds; ++i) {
+        const uint64_t c = s_orderedCalls[i].exchange(0, std::memory_order_relaxed);
+        if (c == 0) continue;
+        ordered += c;
+        orderedParts += fmt::format("{}{} {}", orderedParts.empty() ? "" : ", ", kNames[i], c);
+    }
+    if (calls == 0 && ordered == 0) return {};
     const uint64_t v = s_streamBytes[0].exchange(0), ix = s_streamBytes[1].exchange(0), u = s_streamBytes[2].exchange(0),
                    st = s_streamBytes[3].exchange(0);
-    return fmt::format("{} syncs, {:.1f} ms waited: {}; bytes pushed: verts {} KiB, indices {} KiB, uniform {} KiB, "
-                       "storage {} KiB", calls, ns / 1e6, parts, v >> 10, ix >> 10, u >> 10, st >> 10);
+    return fmt::format("{} syncs, {:.1f} ms waited: {}; {} in order without waiting: {}; bytes pushed: verts {} KiB, "
+                       "indices {} KiB, uniform {} KiB, storage {} KiB", calls, ns / 1e6, parts.empty() ? "none" : parts,
+                       ordered, orderedParts.empty() ? "none" : orderedParts, v >> 10, ix >> 10, u >> 10, st >> 10);
 }
 
 }  // namespace dusk::mods

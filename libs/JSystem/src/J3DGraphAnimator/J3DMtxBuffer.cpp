@@ -5,6 +5,7 @@
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/JKernel/JKRHeap.h"
+#include "helpers/mtx_skin.hpp"
 
 DUSK_GAME_DATA Mtx J3DMtxBuffer::sNoUseDrawMtx;
 
@@ -320,6 +321,13 @@ void J3DMtxBuffer::calcWeightEnvelopeMtx() {
 
 
             #if DEBUG || !__MWERKS__
+            #if DUSK_MTX_SKIN_SIMD
+            // aleks2 (1.2.2): the same sums, a row at a time (helpers/mtx_skin.hpp).
+            weight = *++weights;
+            dusk::mtx_skin_accumulate(weightAnmMtx, *worldMtx, &mJointTree->getInvJointMtx((u16)idx), weight);
+            *pScale &= mpScaleFlagArr[idx];
+            continue;
+            #endif
             mJointTree->getInvJointMtx((u16)idx).to_host(invMtx);
             MTXConcat(*worldMtx, invMtx, mtx);
             #else

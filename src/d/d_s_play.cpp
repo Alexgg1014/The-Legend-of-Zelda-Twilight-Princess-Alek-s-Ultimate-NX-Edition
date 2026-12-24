@@ -1101,7 +1101,7 @@ void dScnPly_c::offReset() {
 
 #ifdef TARGET_PC
 void dScnPly_c::setPauseTimer(s8 time) {
-    nextPauseTimer = time;
+    nextPauseTimer = dusk::getSettings().game.noHitStun ? 0 : time;
 }
 #endif
 

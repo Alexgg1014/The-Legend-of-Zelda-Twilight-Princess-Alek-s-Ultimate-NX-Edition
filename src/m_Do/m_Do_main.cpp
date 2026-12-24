@@ -247,7 +247,9 @@ void main01(void) {
     }
 
     // Loader Init
+#if !TARGET_PC
     mDoDvdThd_callback_c::create((mDoDvdThd_callback_func)LOAD_COPYDATE, NULL);
+#endif
 
     OSReport("Calling fapGm_Create()...\n");
     fapGm_Create();
@@ -392,8 +394,29 @@ void main01(void) {
                 } // Sim
             }
 
-            const float step = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
+            float step = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
+#ifdef __SWITCH__
+            // aleks2 (1.2.2, perf-lab interp_replay): verify needs the tick itself drawn on the frames that run one.
+            const auto replayMode = aurora_gx_get_replay_mode();
+            if (replayMode == AURORA_REPLAY_VERIFY && timing.numSimTicks > 0) {
+                step = 1.0f;
+            }
+#endif
             dusk::interp::begin_presentation(step);
+#ifdef __SWITCH__
+            if (replayMode != AURORA_REPLAY_OFF && timing.interpolating) {
+                static uint64_t s_replayEpoch = 0;
+                unsigned flags = 0;
+                if (s_replayEpoch != timing.presentationEpoch) {
+                    s_replayEpoch = timing.presentationEpoch;
+                    flags |= AURORA_REPLAY_NOTE_CUT;
+                }
+                if (dusk::interp::presentation_sync_active()) {
+                    flags |= AURORA_REPLAY_NOTE_HELD;
+                }
+                aurora_gx_replay_note_frame(timing.numSimTicks, flags, step);
+            }
+#endif
             { DUSK_PROFSCOPE("Draw");
             fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
             cAPIGph_Painter();

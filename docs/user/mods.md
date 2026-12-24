@@ -7,6 +7,10 @@ loads them on the Switch without the mod's author having to do anything.
 ## Installing mods
 
 - **From the game:** the main menu's mod browser lists the catalog. Installing, updating and removing happen there.
+- **From GameBanana:** **More on GameBanana** in the mod browser lists the Twilight Princess mods of
+  [gamebanana.com](https://gamebanana.com/) and installs their `.zip`, `.rar` and `.7z` files: `.dusk` mods and texture
+  replacements. Each mod says whether it is **Compatible**, **Unknown** or **Incompatible** with this build. That comes
+  from a check made on a PC, not from playing it on a Switch.
 - **By hand:** copy `.dusk` packages to `sdmc:/switch/dusklight/mods/`.
 
 Some mods ask you to restart after installing; the game offers a **Restart now** button. Mod settings and mod data

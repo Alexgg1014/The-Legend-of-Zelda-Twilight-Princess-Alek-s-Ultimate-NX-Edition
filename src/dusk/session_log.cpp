@@ -481,6 +481,19 @@ void tick() {
         Log.info("[t={:.1f}s] hooks: {:.0f} calls/frame on {} targets, dispatch {:.2f} ms/frame (callbacks included)",
             elapsed(), hooks.callsPerFrame, hooks.targets, hooks.dispatchMsPerFrame);
     }
+    // 1.2.2: display lists passed to the FIFO by address since the last heartbeat (dl_ref), and what freeing model
+    // memory had to wait for the FIFO thread to be past them.
+    {
+        static AuroraDlRefStats s_last{};
+        AuroraDlRefStats refs{};
+        aurora_gx_dl_ref_stats(&refs);
+        if (refs.calls != s_last.calls || refs.waits != s_last.waits) {
+            Log.info("[t={:.1f}s] dl_ref: {} lists, {:.1f} MiB not copied, {} frees waited {:.2f} ms in all", elapsed(),
+                refs.calls - s_last.calls, static_cast<double>(refs.bytes - s_last.bytes) / 1048576.0,
+                refs.waits - s_last.waits, static_cast<double>(refs.wait_ns - s_last.wait_ns) / 1e6);
+        }
+        s_last = refs;
+    }
     // V1-rc5: sockets (platforms/switch/source/switch_sockets.cpp). A leak keeps "open" growing; a full
     // buffer pool shows as enobufs.
     // V1-rc5: memory, to see a session that grows (a tester's rc4 died of bad_alloc after 25 min of compiling).

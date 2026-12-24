@@ -719,7 +719,7 @@ void TouchControls::clear_virtual_input() noexcept {
     clear_control_input();
 }
 
-void TouchControls::sync_touch_state() noexcept {
+DUSK_NOINLINE void TouchControls::sync_touch_state() noexcept {  // aleks2 (1.3.0): a catalog hook target (twilit_essentials 4.0)
     const bool controlsEnabled = getSettings().game.enableTouchControls;
     const bool pointerMenuActive = menu_pointer::active();
     if (mWasSuppressed || (!controlsEnabled && !pointerMenuActive)) {
@@ -1234,7 +1234,7 @@ bool TouchControls::handle_menu_event(Rml::Event& event, menu_pointer::Phase pha
     return true;
 }
 
-void TouchControls::handle_touch_down(Rml::Event& event) noexcept {
+DUSK_NOINLINE void TouchControls::handle_touch_down(Rml::Event& event) noexcept {  // aleks2 (1.3.0): a catalog hook target (twilit_essentials 4.0)
     if (!visible() || mWasSuppressed) {
         return;
     }

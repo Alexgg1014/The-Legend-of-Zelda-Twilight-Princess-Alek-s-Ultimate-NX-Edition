@@ -27,6 +27,7 @@ so it lists exactly what is linked.
 | SQLite | Public domain | Shader caches |
 | libcurl, Mbed TLS | curl license, Apache-2.0 | Mod browser, updates, online mods |
 | zlib, Zstandard, bzip2, libpng, FreeType | Their own permissive licenses | |
+| libarchive 3.8.12 (its rar, rar5 and 7z readers, with three marked changes), liblzma from XZ Utils | BSD-2-Clause (its BLAKE2 files: CC0); 0BSD / public domain | Opens GameBanana downloads |
 | Fira Sans, Inter, Alegreya SC, Noto Mono | SIL OFL 1.1 | Fonts |
 | Material Symbols | Apache-2.0 | Icons |
 

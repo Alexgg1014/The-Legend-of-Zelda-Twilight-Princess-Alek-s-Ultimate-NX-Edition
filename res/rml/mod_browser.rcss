@@ -908,3 +908,103 @@ hd-progress-fill {
     border-radius: 4dp;
     background-color: var(--color-accent);
 }
+
+/* gamebanana-mods: the files of a GameBanana mod, and the choice of folders or packages */
+gamebanana-hint {
+    display: block;
+    padding: var(--space-sm);
+    font-size: var(--font-size-3xs);
+    opacity: 0.56;
+}
+
+gamebanana-file {
+    display: flex;
+    flex-flow: row;
+    align-items: center;
+    gap: var(--space-md);
+    margin-bottom: var(--space-sm);
+    padding: 9dp 11dp;
+    border-radius: var(--radius-control);
+    background-color: rgba(var(--color-border-rgb), 9%);
+}
+
+gamebanana-file-text {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+gamebanana-file-text b,
+gamebanana-file-text small,
+gamebanana-file-text p {
+    display: block;
+    margin: 0;
+}
+
+gamebanana-file-text b {
+    word-break: break-word;
+}
+
+gamebanana-file-text small,
+gamebanana-file-text p {
+    font-size: var(--font-size-xs);
+    opacity: 0.7;
+}
+
+gamebanana-file-note {
+    display: block;
+    font-size: var(--font-size-xs);
+    color: var(--color-accent);
+}
+
+gamebanana-file-note.failed {
+    color: var(--color-error);
+}
+
+gamebanana-file-actions {
+    display: flex;
+    flex-flow: row;
+    flex: 0 0 auto;
+    gap: var(--space-sm);
+}
+
+gamebanana-choice {
+    display: block;
+    padding: var(--space-xl);
+}
+
+gamebanana-choice h1,
+gamebanana-choice p {
+    display: block;
+    margin: 0 0 var(--space-md) 0;
+}
+
+gamebanana-choice h1 {
+    font-family: var(--font-family-heading);
+    font-size: var(--font-size-3xl);
+    font-weight: bold;
+}
+
+gamebanana-choices {
+    display: flex;
+    flex-flow: column;
+    gap: var(--space-sm);
+}
+
+/* Will it work here: Unknown stays grey */
+gamebanana-compat {
+    display: block;
+    margin-top: 3dp;
+    font-size: var(--font-size-3xs);
+    opacity: 0.7;
+}
+
+gamebanana-compat.compatible {
+    color: var(--color-success);
+    opacity: 1;
+}
+
+gamebanana-compat.incompatible {
+    color: var(--color-error);
+    opacity: 1;
+}

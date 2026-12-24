@@ -26,6 +26,11 @@ struct Net {
     virtual bool get(const std::string& url, std::size_t maxBytes, std::string& body, std::string& error) = 0;
     virtual bool post(const std::string& url, const std::string& payload, std::size_t maxBytes,
                       std::string& body, std::string& error) = 0;
+    // Exactly bytes [begin, end] with a Range header (HTTP 206); false when the server will not.
+    virtual bool get_range(const std::string&, std::uint64_t, std::uint64_t, std::string&, std::string& error) {
+        error = "ranges are not supported here";
+        return false;
+    }
 };
 
 // AES-128-CTR as MEGA uses it: counter = nonce (8 bytes) || block index (8 bytes, big endian).
@@ -80,6 +85,24 @@ struct Source {
     virtual bool read(std::uint64_t offset, std::size_t size, std::string& out, std::string& error) = 0;
 };
 bool read_zip_index(Source& source, ZipIndex& index, std::string& error);
+
+// Streams entries of an archive (in archive order, close ones in one read) to `root`/<name>: each is written to
+// <name>.part, checked (size and CRC-32) and renamed. The names must already be safe relative paths. Shared by the HD
+// pack and the GameBanana installer (dusk/gamebanana).
+struct ExtractJob {
+    const ZipEntry* entry = nullptr;
+    std::string name;
+};
+struct ExtractOptions {
+    std::size_t chunkBytes = 1u << 20;
+    std::size_t gapBytes = 1u << 20;
+    std::function<bool()> canceled;
+    std::function<void()> beforeRead;
+    std::function<void(std::size_t)> read;
+    std::function<void(const ExtractJob&)> done;
+};
+bool extract_entries(Source& source, const ZipIndex& index, std::vector<ExtractJob> jobs,
+                     const std::filesystem::path& root, const ExtractOptions& options, std::string& error);
 
 // Entries the installer keeps: .dds/.png, a safe relative path, not in "6 - Inactive Alt Textures" unless asked.
 bool wanted_entry(const ZipEntry& entry, bool includeInactive);
